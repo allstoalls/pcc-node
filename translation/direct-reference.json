@@ -1,0 +1,1720 @@
+{
+ "package": "pcc-node-runtime",
+ "reference": "Node22 path.posix",
+ "cases": [
+  {
+   "method": "posixNormalize",
+   "args": [
+    ""
+   ]
+  },
+  {
+   "method": "posixIsAbsolute",
+   "args": [
+    ""
+   ]
+  },
+  {
+   "method": "posixDirname",
+   "args": [
+    ""
+   ]
+  },
+  {
+   "method": "posixExtname",
+   "args": [
+    ""
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "",
+    ""
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "",
+    ".txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "",
+    "txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "",
+    "/"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "",
+    "😀"
+   ]
+  },
+  {
+   "method": "posixNormalize",
+   "args": [
+    "."
+   ]
+  },
+  {
+   "method": "posixIsAbsolute",
+   "args": [
+    "."
+   ]
+  },
+  {
+   "method": "posixDirname",
+   "args": [
+    "."
+   ]
+  },
+  {
+   "method": "posixExtname",
+   "args": [
+    "."
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    ".",
+    ""
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    ".",
+    ".txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    ".",
+    "txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    ".",
+    "/"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    ".",
+    "😀"
+   ]
+  },
+  {
+   "method": "posixNormalize",
+   "args": [
+    ".."
+   ]
+  },
+  {
+   "method": "posixIsAbsolute",
+   "args": [
+    ".."
+   ]
+  },
+  {
+   "method": "posixDirname",
+   "args": [
+    ".."
+   ]
+  },
+  {
+   "method": "posixExtname",
+   "args": [
+    ".."
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "..",
+    ""
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "..",
+    ".txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "..",
+    "txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "..",
+    "/"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "..",
+    "😀"
+   ]
+  },
+  {
+   "method": "posixNormalize",
+   "args": [
+    "/"
+   ]
+  },
+  {
+   "method": "posixIsAbsolute",
+   "args": [
+    "/"
+   ]
+  },
+  {
+   "method": "posixDirname",
+   "args": [
+    "/"
+   ]
+  },
+  {
+   "method": "posixExtname",
+   "args": [
+    "/"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "/",
+    ""
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "/",
+    ".txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "/",
+    "txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "/",
+    "/"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "/",
+    "😀"
+   ]
+  },
+  {
+   "method": "posixNormalize",
+   "args": [
+    "//"
+   ]
+  },
+  {
+   "method": "posixIsAbsolute",
+   "args": [
+    "//"
+   ]
+  },
+  {
+   "method": "posixDirname",
+   "args": [
+    "//"
+   ]
+  },
+  {
+   "method": "posixExtname",
+   "args": [
+    "//"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "//",
+    ""
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "//",
+    ".txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "//",
+    "txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "//",
+    "/"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "//",
+    "😀"
+   ]
+  },
+  {
+   "method": "posixNormalize",
+   "args": [
+    "///"
+   ]
+  },
+  {
+   "method": "posixIsAbsolute",
+   "args": [
+    "///"
+   ]
+  },
+  {
+   "method": "posixDirname",
+   "args": [
+    "///"
+   ]
+  },
+  {
+   "method": "posixExtname",
+   "args": [
+    "///"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "///",
+    ""
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "///",
+    ".txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "///",
+    "txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "///",
+    "/"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "///",
+    "😀"
+   ]
+  },
+  {
+   "method": "posixNormalize",
+   "args": [
+    "a"
+   ]
+  },
+  {
+   "method": "posixIsAbsolute",
+   "args": [
+    "a"
+   ]
+  },
+  {
+   "method": "posixDirname",
+   "args": [
+    "a"
+   ]
+  },
+  {
+   "method": "posixExtname",
+   "args": [
+    "a"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a",
+    ""
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a",
+    ".txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a",
+    "txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a",
+    "/"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a",
+    "😀"
+   ]
+  },
+  {
+   "method": "posixNormalize",
+   "args": [
+    "a/"
+   ]
+  },
+  {
+   "method": "posixIsAbsolute",
+   "args": [
+    "a/"
+   ]
+  },
+  {
+   "method": "posixDirname",
+   "args": [
+    "a/"
+   ]
+  },
+  {
+   "method": "posixExtname",
+   "args": [
+    "a/"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a/",
+    ""
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a/",
+    ".txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a/",
+    "txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a/",
+    "/"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a/",
+    "😀"
+   ]
+  },
+  {
+   "method": "posixNormalize",
+   "args": [
+    "a//b/../c"
+   ]
+  },
+  {
+   "method": "posixIsAbsolute",
+   "args": [
+    "a//b/../c"
+   ]
+  },
+  {
+   "method": "posixDirname",
+   "args": [
+    "a//b/../c"
+   ]
+  },
+  {
+   "method": "posixExtname",
+   "args": [
+    "a//b/../c"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a//b/../c",
+    ""
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a//b/../c",
+    ".txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a//b/../c",
+    "txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a//b/../c",
+    "/"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a//b/../c",
+    "😀"
+   ]
+  },
+  {
+   "method": "posixNormalize",
+   "args": [
+    "/a/./b/.."
+   ]
+  },
+  {
+   "method": "posixIsAbsolute",
+   "args": [
+    "/a/./b/.."
+   ]
+  },
+  {
+   "method": "posixDirname",
+   "args": [
+    "/a/./b/.."
+   ]
+  },
+  {
+   "method": "posixExtname",
+   "args": [
+    "/a/./b/.."
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "/a/./b/..",
+    ""
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "/a/./b/..",
+    ".txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "/a/./b/..",
+    "txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "/a/./b/..",
+    "/"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "/a/./b/..",
+    "😀"
+   ]
+  },
+  {
+   "method": "posixNormalize",
+   "args": [
+    "../../a"
+   ]
+  },
+  {
+   "method": "posixIsAbsolute",
+   "args": [
+    "../../a"
+   ]
+  },
+  {
+   "method": "posixDirname",
+   "args": [
+    "../../a"
+   ]
+  },
+  {
+   "method": "posixExtname",
+   "args": [
+    "../../a"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "../../a",
+    ""
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "../../a",
+    ".txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "../../a",
+    "txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "../../a",
+    "/"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "../../a",
+    "😀"
+   ]
+  },
+  {
+   "method": "posixNormalize",
+   "args": [
+    "/../../a"
+   ]
+  },
+  {
+   "method": "posixIsAbsolute",
+   "args": [
+    "/../../a"
+   ]
+  },
+  {
+   "method": "posixDirname",
+   "args": [
+    "/../../a"
+   ]
+  },
+  {
+   "method": "posixExtname",
+   "args": [
+    "/../../a"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "/../../a",
+    ""
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "/../../a",
+    ".txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "/../../a",
+    "txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "/../../a",
+    "/"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "/../../a",
+    "😀"
+   ]
+  },
+  {
+   "method": "posixNormalize",
+   "args": [
+    "foo.txt"
+   ]
+  },
+  {
+   "method": "posixIsAbsolute",
+   "args": [
+    "foo.txt"
+   ]
+  },
+  {
+   "method": "posixDirname",
+   "args": [
+    "foo.txt"
+   ]
+  },
+  {
+   "method": "posixExtname",
+   "args": [
+    "foo.txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "foo.txt",
+    ""
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "foo.txt",
+    ".txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "foo.txt",
+    "txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "foo.txt",
+    "/"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "foo.txt",
+    "😀"
+   ]
+  },
+  {
+   "method": "posixNormalize",
+   "args": [
+    "..txt"
+   ]
+  },
+  {
+   "method": "posixIsAbsolute",
+   "args": [
+    "..txt"
+   ]
+  },
+  {
+   "method": "posixDirname",
+   "args": [
+    "..txt"
+   ]
+  },
+  {
+   "method": "posixExtname",
+   "args": [
+    "..txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "..txt",
+    ""
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "..txt",
+    ".txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "..txt",
+    "txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "..txt",
+    "/"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "..txt",
+    "😀"
+   ]
+  },
+  {
+   "method": "posixNormalize",
+   "args": [
+    ".foo"
+   ]
+  },
+  {
+   "method": "posixIsAbsolute",
+   "args": [
+    ".foo"
+   ]
+  },
+  {
+   "method": "posixDirname",
+   "args": [
+    ".foo"
+   ]
+  },
+  {
+   "method": "posixExtname",
+   "args": [
+    ".foo"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    ".foo",
+    ""
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    ".foo",
+    ".txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    ".foo",
+    "txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    ".foo",
+    "/"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    ".foo",
+    "😀"
+   ]
+  },
+  {
+   "method": "posixNormalize",
+   "args": [
+    "..."
+   ]
+  },
+  {
+   "method": "posixIsAbsolute",
+   "args": [
+    "..."
+   ]
+  },
+  {
+   "method": "posixDirname",
+   "args": [
+    "..."
+   ]
+  },
+  {
+   "method": "posixExtname",
+   "args": [
+    "..."
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "...",
+    ""
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "...",
+    ".txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "...",
+    "txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "...",
+    "/"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "...",
+    "😀"
+   ]
+  },
+  {
+   "method": "posixNormalize",
+   "args": [
+    "/tmp/file.tar.gz/"
+   ]
+  },
+  {
+   "method": "posixIsAbsolute",
+   "args": [
+    "/tmp/file.tar.gz/"
+   ]
+  },
+  {
+   "method": "posixDirname",
+   "args": [
+    "/tmp/file.tar.gz/"
+   ]
+  },
+  {
+   "method": "posixExtname",
+   "args": [
+    "/tmp/file.tar.gz/"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "/tmp/file.tar.gz/",
+    ""
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "/tmp/file.tar.gz/",
+    ".txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "/tmp/file.tar.gz/",
+    "txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "/tmp/file.tar.gz/",
+    "/"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "/tmp/file.tar.gz/",
+    "😀"
+   ]
+  },
+  {
+   "method": "posixNormalize",
+   "args": [
+    "/a//"
+   ]
+  },
+  {
+   "method": "posixIsAbsolute",
+   "args": [
+    "/a//"
+   ]
+  },
+  {
+   "method": "posixDirname",
+   "args": [
+    "/a//"
+   ]
+  },
+  {
+   "method": "posixExtname",
+   "args": [
+    "/a//"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "/a//",
+    ""
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "/a//",
+    ".txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "/a//",
+    "txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "/a//",
+    "/"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "/a//",
+    "😀"
+   ]
+  },
+  {
+   "method": "posixNormalize",
+   "args": [
+    "//a"
+   ]
+  },
+  {
+   "method": "posixIsAbsolute",
+   "args": [
+    "//a"
+   ]
+  },
+  {
+   "method": "posixDirname",
+   "args": [
+    "//a"
+   ]
+  },
+  {
+   "method": "posixExtname",
+   "args": [
+    "//a"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "//a",
+    ""
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "//a",
+    ".txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "//a",
+    "txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "//a",
+    "/"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "//a",
+    "😀"
+   ]
+  },
+  {
+   "method": "posixNormalize",
+   "args": [
+    "A/😀/../b"
+   ]
+  },
+  {
+   "method": "posixIsAbsolute",
+   "args": [
+    "A/😀/../b"
+   ]
+  },
+  {
+   "method": "posixDirname",
+   "args": [
+    "A/😀/../b"
+   ]
+  },
+  {
+   "method": "posixExtname",
+   "args": [
+    "A/😀/../b"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "A/😀/../b",
+    ""
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "A/😀/../b",
+    ".txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "A/😀/../b",
+    "txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "A/😀/../b",
+    "/"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "A/😀/../b",
+    "😀"
+   ]
+  },
+  {
+   "method": "posixNormalize",
+   "args": [
+    "空 格/é.txt"
+   ]
+  },
+  {
+   "method": "posixIsAbsolute",
+   "args": [
+    "空 格/é.txt"
+   ]
+  },
+  {
+   "method": "posixDirname",
+   "args": [
+    "空 格/é.txt"
+   ]
+  },
+  {
+   "method": "posixExtname",
+   "args": [
+    "空 格/é.txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "空 格/é.txt",
+    ""
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "空 格/é.txt",
+    ".txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "空 格/é.txt",
+    "txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "空 格/é.txt",
+    "/"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "空 格/é.txt",
+    "😀"
+   ]
+  },
+  {
+   "method": "posixNormalize",
+   "args": [
+    "a\u0000b"
+   ]
+  },
+  {
+   "method": "posixIsAbsolute",
+   "args": [
+    "a\u0000b"
+   ]
+  },
+  {
+   "method": "posixDirname",
+   "args": [
+    "a\u0000b"
+   ]
+  },
+  {
+   "method": "posixExtname",
+   "args": [
+    "a\u0000b"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a\u0000b",
+    ""
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a\u0000b",
+    ".txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a\u0000b",
+    "txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a\u0000b",
+    "/"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a\u0000b",
+    "😀"
+   ]
+  },
+  {
+   "method": "posixNormalize",
+   "args": [
+    "a/../"
+   ]
+  },
+  {
+   "method": "posixIsAbsolute",
+   "args": [
+    "a/../"
+   ]
+  },
+  {
+   "method": "posixDirname",
+   "args": [
+    "a/../"
+   ]
+  },
+  {
+   "method": "posixExtname",
+   "args": [
+    "a/../"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a/../",
+    ""
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a/../",
+    ".txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a/../",
+    "txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a/../",
+    "/"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a/../",
+    "😀"
+   ]
+  },
+  {
+   "method": "posixNormalize",
+   "args": [
+    "./.."
+   ]
+  },
+  {
+   "method": "posixIsAbsolute",
+   "args": [
+    "./.."
+   ]
+  },
+  {
+   "method": "posixDirname",
+   "args": [
+    "./.."
+   ]
+  },
+  {
+   "method": "posixExtname",
+   "args": [
+    "./.."
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "./..",
+    ""
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "./..",
+    ".txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "./..",
+    "txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "./..",
+    "/"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "./..",
+    "😀"
+   ]
+  },
+  {
+   "method": "posixNormalize",
+   "args": [
+    "a/../../b"
+   ]
+  },
+  {
+   "method": "posixIsAbsolute",
+   "args": [
+    "a/../../b"
+   ]
+  },
+  {
+   "method": "posixDirname",
+   "args": [
+    "a/../../b"
+   ]
+  },
+  {
+   "method": "posixExtname",
+   "args": [
+    "a/../../b"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a/../../b",
+    ""
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a/../../b",
+    ".txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a/../../b",
+    "txt"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a/../../b",
+    "/"
+   ]
+  },
+  {
+   "method": "posixBasename",
+   "args": [
+    "a/../../b",
+    "😀"
+   ]
+  }
+ ],
+ "expected": [
+  ".",
+  false,
+  ".",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  ".",
+  false,
+  ".",
+  "",
+  ".",
+  ".",
+  ".",
+  ".",
+  ".",
+  "..",
+  false,
+  ".",
+  "",
+  "..",
+  "..",
+  "..",
+  "..",
+  "..",
+  "/",
+  true,
+  "/",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "/",
+  true,
+  "/",
+  "",
+  "",
+  "",
+  "",
+  "//",
+  "//",
+  "/",
+  true,
+  "/",
+  "",
+  "",
+  "",
+  "///",
+  "///",
+  "///",
+  "a",
+  false,
+  ".",
+  "",
+  "a",
+  "a",
+  "a",
+  "a",
+  "a",
+  "a/",
+  false,
+  ".",
+  "",
+  "a",
+  "a",
+  "a",
+  "a",
+  "a",
+  "a/c",
+  false,
+  "a//b/..",
+  "",
+  "c",
+  "c",
+  "c",
+  "c",
+  "c",
+  "/a",
+  true,
+  "/a/./b",
+  "",
+  "..",
+  "..",
+  "..",
+  "..",
+  "..",
+  "../../a",
+  false,
+  "../..",
+  "",
+  "a",
+  "a",
+  "a",
+  "a",
+  "a",
+  "/a",
+  true,
+  "/../..",
+  "",
+  "a",
+  "a",
+  "a",
+  "a",
+  "a",
+  "foo.txt",
+  false,
+  ".",
+  ".txt",
+  "foo.txt",
+  "foo",
+  "foo.",
+  "foo.txt",
+  "foo.txt",
+  "..txt",
+  false,
+  ".",
+  ".txt",
+  "..txt",
+  ".",
+  "..",
+  "..txt",
+  "..txt",
+  ".foo",
+  false,
+  ".",
+  "",
+  ".foo",
+  ".foo",
+  ".foo",
+  ".foo",
+  ".foo",
+  "...",
+  false,
+  ".",
+  ".",
+  "...",
+  "...",
+  "...",
+  "...",
+  "...",
+  "/tmp/file.tar.gz/",
+  true,
+  "/tmp",
+  ".gz",
+  "file.tar.gz",
+  "file.tar.gz",
+  "file.tar.gz",
+  "file.tar.gz",
+  "file.tar.gz",
+  "/a/",
+  true,
+  "/",
+  "",
+  "a",
+  "a",
+  "a",
+  "a",
+  "a",
+  "/a",
+  true,
+  "//",
+  "",
+  "a",
+  "a",
+  "a",
+  "a",
+  "a",
+  "A/b",
+  false,
+  "A/😀/..",
+  "",
+  "b",
+  "b",
+  "b",
+  "b",
+  "b",
+  "空 格/é.txt",
+  false,
+  "空 格",
+  ".txt",
+  "é.txt",
+  "é",
+  "é.",
+  "é.txt",
+  "é.txt",
+  "a\u0000b",
+  false,
+  ".",
+  "",
+  "a\u0000b",
+  "a\u0000b",
+  "a\u0000b",
+  "a\u0000b",
+  "a\u0000b",
+  "./",
+  false,
+  "a",
+  "",
+  "..",
+  "..",
+  "..",
+  "..",
+  "..",
+  "..",
+  false,
+  ".",
+  "",
+  "..",
+  "..",
+  "..",
+  "..",
+  "..",
+  "../b",
+  false,
+  "a/../..",
+  "",
+  "b",
+  "b",
+  "b",
+  "b",
+  "b"
+ ],
+ "calls": 225,
+ "python_bytes": 68950,
+ "python_files": {
+  "pcc_node_runtime/_support.py": 4212,
+  "pcc_node_runtime/__init__.py": 1560,
+  "pcc_node_runtime/_program.py": 2385,
+  "pcc_node_runtime/__main__.py": 320,
+  "pcc_node_runtime/units/__init__.py": 0,
+  "pcc_node_runtime/units/posix_path.py": 60473
+ },
+ "runtime_ir_interpreter": false,
+ "native_pcc1_qualified": false
+}

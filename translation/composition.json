@@ -1,0 +1,30 @@
+{
+  "schema": "tag-python-package-sources-v1",
+  "runtime_owner": "pcc_js",
+  "packages": [
+    {
+      "package": "pcc_js", "distribution": "pcc-js", "version": "0.1.0a0",
+      "source_prefix": "pcc-js/semantics", "entry": "pcc-js/semantics/index.ts",
+      "exports": ["truncNumber", "floorNumber", "numberRadixText", "utf16Length"],
+      "dependencies": []
+    },
+    {
+      "package": "pcc_node_runtime", "distribution": "pcc-node-runtime", "version": "0.1.0a0",
+      "source_prefix": "pcc-node/semantics", "entry": "pcc-node/semantics/posix_path.ts",
+      "exports": ["posixNormalize", "posixResolvedPath", "posixIsAbsolute", "posixExtname", "posixDirname", "posixBasename"],
+      "dependencies": ["pcc_js"]
+    },
+    {
+      "package": "pcc_web", "distribution": "pcc-web", "version": "0.1.0a0",
+      "source_prefix": "pcc-web/semantics", "entry": "pcc-web/semantics/browser_ascii.ts",
+      "exports": ["jsBrowserAsciiLower", "jsBrowserAsciiUpper"],
+      "dependencies": ["pcc_js"]
+    },
+    {
+      "package": "pcc_electron", "distribution": "pcc-electron", "version": "0.1.0a0",
+      "source_prefix": "pcc-electron/semantics", "entry": "pcc-electron/semantics/clipboard_metadata.ts",
+      "exports": ["clipboardMethodCount", "clipboardMethodName", "clipboardMethodLength", "clipboardMethodAsync", "clipboardMethodSource"],
+      "dependencies": ["pcc_js", "pcc_node_runtime", "pcc_web"]
+    }
+  ]
+}

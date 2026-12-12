@@ -1,0 +1,496 @@
+'use t2 static'
+// node:stream Readable and Stream for Electron 44.7.0 run as Node 24.21.0 (the
+// Harness backend), transcribed from Node 24.21's internal/streams/readable.js,
+// destroy.js and legacy.js for object-mode streams: the constructor and its
+// options, push, read with howMuchToRead/fromList, emitReadable and
+// maybeReadMore on process.nextTick, the 'data'/'readable' listener protocol,
+// resume/pause/flow, endReadable with autoDestroy, and destroy with its
+// error/close ticks. The ReadableState is a native record behind an opaque
+// `_readableState` (its fields are not observable). Byte mode (Buffers,
+// strings, encodings), pipe, unshift, wrap, async iteration, the stream
+// operators, construct and AbortSignal keep named boundaries.
+import {type JsValue,type JsObject,jsUndefined,jsNull,jsString,jsNumber,jsFault,jsThrow,jsGet,jsSet,jsTypeof,jsTruthy,jsObjectNew,
+ jsSourceCallable,jsHostObject,newObject,jsObjectValue,defineData,defineDataKey,defineAccessor,defineAccessorKey,jsCallSource,jsFunctionWithArity,
+ jsInstanceOf,jsWellKnownSymbol,jsRegisteredSymbol,jsErrorClass,jsArg,jsIsCallable,jsSameValue} from './core.ts'
+import {jsNodeError} from './node_errors.ts'
+import {jsInstallTransformTypes, jsTransformPush, jsTransformRead} from './node_transform.ts'
+import {jsNodeNextTick} from './node_ticks.ts'
+import {jsInstallNodeSession} from './node_session.ts'
+import {type JsNode24Emitter} from './node24_events.ts'
+import {jsElectronNodeEmitter} from './electron_node_events.ts'
+import {type NodeStreamMember,nodeReadableText,nodeStreamText,nodeReadableMembers,nodeStreamMembers,nodeReadableStatics,nodeStreamStatics} from './node_readable_metadata.ts'
+declare function weakMapNewIntrinsic<K extends object,V>():WeakMap<K,V>
+declare function weakMapSetIntrinsic<K extends object,V>(map:WeakMap<K,V>,key:K,value:V):void
+declare function weakMapHasIntrinsic<K extends object,V>(map:WeakMap<K,V>,key:K):boolean
+declare function weakMapGetIntrinsic<K extends object,V>(map:WeakMap<K,V>,key:K,fallback:V):V
+
+// ReadableState's kState bits as separate flags.
+interface RState {
+ transformBytes:boolean;objectMode:boolean;ended:boolean;endEmitted:boolean;reading:boolean;constructed:boolean;sync:boolean;needReadable:boolean;emittedReadable:boolean
+ readableListening:boolean;resumeScheduled:boolean;errorEmitted:boolean;emitClose:boolean;autoDestroy:boolean;destroyed:boolean;closed:boolean;closeEmitted:boolean
+ readingMore:boolean;dataEmitted:boolean;errored:boolean;erroredValue:JsValue;hasFlowing:boolean;flowing:boolean;hasPaused:boolean;paused:boolean
+ dataListening:boolean;endScheduled:boolean;highWaterMark:number;buffer:JsValue[];bufferIndex:number;length:number
+}
+const states=weakMapNewIntrinsic<JsObject,RState>()
+function blank():RState {
+ return {transformBytes:false,objectMode:true,ended:false,endEmitted:false,reading:false,constructed:true,sync:true,needReadable:false,emittedReadable:false,
+  readableListening:false,resumeScheduled:false,errorEmitted:false,emitClose:true,autoDestroy:true,destroyed:false,closed:false,closeEmitted:false,
+  readingMore:false,dataEmitted:false,errored:false,erroredValue:jsUndefined(),hasFlowing:false,flowing:false,hasPaused:false,paused:false,
+  dataListening:false,endScheduled:false,highWaterMark:16,buffer:[],bufferIndex:0,length:0}
+}
+const noState=blank()
+interface StreamRealm {emitter:JsNode24Emitter;readable:JsValue;readablePrototype:JsValue;stream:JsValue;streamPrototype:JsValue}
+const realms:StreamRealm[]=[]
+
+/** stream._readableState's native record, or undefined when the stream has none. */
+function stateOf(stream:JsValue):RState {
+ const holder=jsGet(stream,'_readableState')
+ if(holder.kind==='object'&&weakMapHasIntrinsic(states,holder.value))return weakMapGetIntrinsic(states,holder.value,noState)
+ if(holder.kind==='undefined'||holder.kind==='null')return noState
+ jsFault('t2p: a Readable whose _readableState is not its ReadableState needs the original state protocol')
+ return noState
+}
+function hasState(stream:JsValue):boolean {
+ const holder=jsGet(stream,'_readableState')
+ return holder.kind==='object'&&weakMapHasIntrinsic(states,holder.value)
+}
+function emit(stream:JsValue,args:JsValue[]):void {jsCallSource(jsGet(stream,'emit'),stream,args,'emit',true)}
+function listenerCount(stream:JsValue,event:string):number {
+ const n=jsCallSource(jsGet(stream,'listenerCount'),stream,[jsString(event)],'listenerCount',true)
+ return n.kind==='number'?n.value:0
+}
+function boundary(message:string):JsValue {return jsFault('t2p: node:stream Readable '+message+' is not translated yet')}
+
+// --- destroy.js ---
+function checkError(err:JsValue,r:RState):void {
+ if(jsTruthy(err)&&!r.errored){r.errored=true;r.erroredValue=err}
+}
+function destroy(stream:JsValue,err:JsValue,cb:JsValue):JsValue {
+ const r=stateOf(stream)
+ if(r.destroyed){if(jsTypeof(cb)==='function')jsCallSource(cb,jsUndefined(),[],'cb',true);return stream}
+ checkError(err,r)
+ r.destroyed=true
+ if(!r.constructed)return boundary('destroy before construction')
+ destroyNow(stream,err,cb)
+ return stream
+}
+function destroyNow(self:JsValue,err:JsValue,cb:JsValue):void {
+ let called=false
+ const onDestroy=(error:JsValue):void=>{
+  if(called)return
+  called=true
+  const r=stateOf(self)
+  checkError(error,r)
+  r.closed=true
+  if(jsTypeof(cb)==='function')jsCallSource(cb,jsUndefined(),[error],'cb',true)
+  if(jsTruthy(error))jsNodeNextTick(():void=>{emitErrorNT(self,error);emitCloseNT(self)})
+  else jsNodeNextTick(():void=>emitCloseNT(self))
+ }
+ const callback=jsFunctionWithArity('onDestroy',1,(s:JsValue,args:JsValue[]):JsValue=>{onDestroy(jsArg(args,0));return jsUndefined()})
+ try{jsCallSource(jsGet(self,'_destroy'),self,[jsTruthy(err)?err:jsNull(),callback],'_destroy',true)}
+ catch(error){onDestroy(error as JsValue)}
+}
+function emitCloseNT(self:JsValue):void {
+ const r=stateOf(self)
+ r.closeEmitted=true
+ if(r.emitClose)emit(self,[jsString('close')])
+}
+function emitErrorNT(self:JsValue,err:JsValue):void {
+ const r=stateOf(self)
+ if(r.errorEmitted)return
+ r.errorEmitted=true
+ emit(self,[jsString('error'),err])
+}
+function errorOrDestroy(stream:JsValue,err:JsValue):void {
+ const r=stateOf(stream)
+ if(r.destroyed)return
+ if(r.autoDestroy){jsCallSource(jsGet(stream,'destroy'),stream,[err],'destroy',true);return}
+ checkError(err,r)
+ emitErrorNT(stream,err)
+}
+
+// --- readable.js ---
+function canPushMore(state:RState):boolean {return !state.ended&&(state.length<state.highWaterMark||state.length===0)}
+function push(stream:JsValue,chunk:JsValue):boolean {
+ const state=stateOf(stream)
+ if(state.transformBytes)return jsTransformPush(stream,chunk)
+ if(!state.objectMode){boundary('push in byte mode (Buffer and string chunks)');return false}
+ if(chunk.kind==='null'){state.reading=false;onEofChunk(stream,state);return false}
+ if(state.ended){errorOrDestroy(stream,jsNodeError(jsErrorClass(),'ERR_STREAM_PUSH_AFTER_EOF','stream.push() after EOF'));return false}
+ if(state.destroyed||state.errored)return false
+ state.reading=false
+ addChunk(stream,state,chunk)
+ return canPushMore(state)
+}
+function addChunk(stream:JsValue,state:RState,chunk:JsValue):void {
+ if(state.flowing&&!state.sync&&state.dataListening&&state.length===0){
+  state.dataEmitted=true
+  emit(stream,[jsString('data'),chunk])
+ }else{
+  state.length+=1
+  state.buffer.push(chunk)
+  if(state.needReadable)emitReadable(stream)
+ }
+ maybeReadMore(stream,state)
+}
+function howMuchToRead(n:number,state:RState):number {
+ if(n<=0||(state.length===0&&state.ended))return 0
+ return 1
+}
+function read(stream:JsValue,raw:JsValue):JsValue {
+ let n=0/0
+ if(raw.kind==='number')n=raw.value-raw.value%1===raw.value?raw.value:0/0
+ else if(raw.kind!=='undefined')return boundary('read with a non-number size')
+ if(raw.kind==='number'&&raw.value%1!==0)return boundary('read with a fractional size')
+ const state=stateOf(stream)
+ if(state.transformBytes)return jsTransformRead(stream,raw)
+ const nOrig=n
+ if(n>state.highWaterMark)return boundary('read above the high water mark')
+ if(n!==0)state.emittedReadable=false
+ const stateLength=state.length
+ if(n===0&&state.needReadable&&((state.highWaterMark!==0?stateLength>=state.highWaterMark:stateLength>0)||state.ended)){
+  if(stateLength===0&&state.ended)endReadable(stream)
+  else emitReadable(stream)
+  return jsNull()
+ }
+ n=howMuchToRead(n,state)
+ if(n===0&&state.ended){
+  if(state.length===0)endReadable(stream)
+  return jsNull()
+ }
+ let doRead=state.needReadable
+ if(state.length===0||state.length-n<state.highWaterMark)doRead=true
+ if(state.reading||state.ended||state.destroyed||state.errored||!state.constructed)doRead=false
+ else if(doRead){
+  state.reading=true;state.sync=true
+  if(state.length===0)state.needReadable=true
+  try{jsCallSource(jsGet(stream,'_read'),stream,[jsNumber(state.highWaterMark)],'_read',true)}
+  catch(error){errorOrDestroy(stream,error as JsValue)}
+  state.sync=false
+  if(!state.reading)n=howMuchToRead(nOrig,state)
+ }
+ let ret:JsValue=jsNull()
+ if(n>0)ret=fromList(state)
+ if(ret.kind==='null'){
+  if(state.length<=state.highWaterMark)state.needReadable=true
+  n=0
+ }else state.length-=n
+ if(state.length===0){
+  if(!state.ended)state.needReadable=true
+  if(nOrig!==n&&!(nOrig!==nOrig&&n!==n)&&state.ended)endReadable(stream)
+ }
+ if(ret.kind!=='null'&&!state.errorEmitted&&!state.closeEmitted){
+  state.dataEmitted=true
+  emit(stream,[jsString('data'),ret])
+ }
+ return ret
+}
+function fromList(state:RState):JsValue {
+ if(state.length===0)return jsNull()
+ // Object mode: the chunk at bufferIndex; the consumed prefix is compacted
+ // as Node's buffer index does, without observable effect here.
+ const ret=state.buffer[state.bufferIndex]
+ state.bufferIndex++
+ if(state.bufferIndex===state.buffer.length){state.buffer=[];state.bufferIndex=0}
+ return ret
+}
+function onEofChunk(stream:JsValue,state:RState):void {
+ if(state.ended)return
+ state.ended=true
+ if(state.sync)emitReadable(stream)
+ else{state.needReadable=false;state.emittedReadable=true;emitReadableNT(stream)}
+}
+function emitReadable(stream:JsValue):void {
+ const state=stateOf(stream)
+ state.needReadable=false
+ if(!state.emittedReadable){state.emittedReadable=true;jsNodeNextTick(():void=>emitReadableNT(stream))}
+}
+function emitReadableNT(stream:JsValue):void {
+ const state=stateOf(stream)
+ if(!state.destroyed&&!state.errored&&(state.length>0||state.ended)){emit(stream,[jsString('readable')]);state.emittedReadable=false}
+ if(!state.flowing&&!state.ended&&state.length<=state.highWaterMark)state.needReadable=true
+ flow(stream)
+}
+function maybeReadMore(stream:JsValue,state:RState):void {
+ if(!state.readingMore&&!state.reading&&state.constructed){state.readingMore=true;jsNodeNextTick(():void=>maybeReadMoreNT(stream,state))}
+}
+function maybeReadMoreNT(stream:JsValue,state:RState):void {
+ while(!state.reading&&!state.ended&&(state.length<state.highWaterMark||(state.flowing&&state.length===0))){
+  const len=state.length
+  jsCallSource(jsGet(stream,'read'),stream,[jsNumber(0)],'read',true)
+  if(len===state.length)break
+ }
+ state.readingMore=false
+}
+function on(r:StreamRealm,stream:JsValue,args:JsValue[]):JsValue {
+ const res=jsCallSource(jsGet(r.emitter.prototype,'on'),stream,args,'on',true)
+ const state=stateOf(stream)
+ const ev=jsArg(args,0)
+ if(state.transformBytes&&ev.kind==='string'&&(ev.value==='data'||ev.value==='readable'))return boundary('flowing or readable-event Transform')
+ if(ev.kind==='string'&&ev.value==='data'){
+  state.dataListening=true
+  if(listenerCount(stream,'readable')>0)state.readableListening=true
+  if(!(state.hasFlowing&&!state.flowing))jsCallSource(jsGet(stream,'resume'),stream,[],'resume',true)
+ }else if(ev.kind==='string'&&ev.value==='readable'){
+  if(!state.endEmitted&&!state.readableListening){
+   state.readableListening=true;state.needReadable=true;state.hasFlowing=true
+   state.flowing=false;state.emittedReadable=false
+   if(state.length>0)emitReadable(stream)
+   else if(!state.reading)jsNodeNextTick(():void=>{jsCallSource(jsGet(stream,'read'),stream,[jsNumber(0)],'read',true)})
+  }
+ }
+ return res
+}
+function removeListener(r:StreamRealm,stream:JsValue,args:JsValue[]):JsValue {
+ const state=stateOf(stream)
+ const res=jsCallSource(jsGet(r.emitter.prototype,'removeListener'),stream,args,'removeListener',true)
+ const ev=jsArg(args,0)
+ if(ev.kind==='string'&&ev.value==='readable')jsNodeNextTick(():void=>updateReadableListening(stream))
+ else if(ev.kind==='string'&&ev.value==='data'&&listenerCount(stream,'data')===0)state.dataListening=false
+ return res
+}
+function removeAllListeners(r:StreamRealm,stream:JsValue,args:JsValue[]):JsValue {
+ const res=jsCallSource(jsGet(r.emitter.prototype,'removeAllListeners'),stream,args,'removeAllListeners',true)
+ const ev=jsArg(args,0)
+ if(args.length===0||ev.kind==='undefined'||(ev.kind==='string'&&ev.value==='readable'))jsNodeNextTick(():void=>updateReadableListening(stream))
+ return res
+}
+function updateReadableListening(self:JsValue):void {
+ const state=stateOf(self)
+ state.readableListening=listenerCount(self,'readable')>0
+ if(state.hasPaused&&!state.paused&&state.resumeScheduled){state.hasFlowing=true;state.flowing=true}
+ else if(state.dataListening)jsCallSource(jsGet(self,'resume'),self,[],'resume',true)
+ else if(!state.readableListening){state.hasFlowing=false;state.flowing=false}
+}
+function resume(stream:JsValue):JsValue {
+ const state=stateOf(stream)
+ if(!state.flowing){
+  state.hasFlowing=true
+  state.flowing=!state.readableListening
+  if(!state.resumeScheduled){state.resumeScheduled=true;jsNodeNextTick(():void=>resumeNT(stream,state))}
+ }
+ state.hasPaused=true;state.paused=false
+ return stream
+}
+function resumeNT(stream:JsValue,state:RState):void {
+ if(!state.reading)jsCallSource(jsGet(stream,'read'),stream,[jsNumber(0)],'read',true)
+ state.resumeScheduled=false
+ emit(stream,[jsString('resume')])
+ flow(stream)
+ if(state.flowing&&!state.reading)jsCallSource(jsGet(stream,'read'),stream,[jsNumber(0)],'read',true)
+}
+function pause(stream:JsValue):JsValue {
+ const state=stateOf(stream)
+ if(!(state.hasFlowing&&!state.flowing)){state.hasFlowing=true;state.flowing=false;emit(stream,[jsString('pause')])}
+ state.hasPaused=true;state.paused=true
+ return stream
+}
+function flow(stream:JsValue):void {
+ const state=stateOf(stream)
+ while(state.flowing&&jsCallSource(jsGet(stream,'read'),stream,[],'read',true).kind!=='null'){}
+}
+function endReadable(stream:JsValue):void {
+ const state=stateOf(stream)
+ if(!state.endEmitted&&!state.endScheduled){state.ended=true;state.endScheduled=true;jsNodeNextTick(():void=>endReadableNT(state,stream))}
+}
+function endReadableNT(state:RState,stream:JsValue):void {
+ state.endScheduled=false
+ if(!state.errored&&!state.closeEmitted&&!state.endEmitted&&state.length===0){
+  state.endEmitted=true
+  emit(stream,[jsString('end')])
+  // A Readable has no writable side, so the autoDestroy branch applies.
+  if(state.autoDestroy)jsCallSource(jsGet(stream,'destroy'),stream,[],'destroy',true)
+ }
+}
+
+/** getHighWaterMark(state, options, 'readableHighWaterMark', false). */
+function highWaterMark(options:JsValue,objectMode:boolean):number {
+ const raw=jsGet(options,'highWaterMark')
+ if(raw.kind==='undefined'||raw.kind==='null')return objectMode?16:65536
+ if(raw.kind!=='number'||raw.value!==raw.value||raw.value<0||raw.value-raw.value%1!==raw.value){
+  boundary('highWaterMark validation (ERR_INVALID_ARG_VALUE with inspect)');return 0
+ }
+ return raw.value
+}
+
+/** function Readable(options). */
+function construct(r:StreamRealm,self:JsValue,options:JsValue):JsValue {
+ if(self.kind!=='object'||!jsInstanceOf(self,r.readable))return boundary('called without new')
+ // Its process.nextTick work runs in the Node session's tick queue.
+ jsInstallNodeSession()
+ const events=jsGet(self,'_events')
+ if(events.kind==='undefined'||events.kind==='null'){
+  const shape=jsObjectNew()
+  const keys=['close','error','data','end','readable']
+  for(let i=0;i<keys.length;i++)jsSet(shape,keys[i],jsUndefined())
+  jsSet(self,'_events',shape)
+ }
+ const state=blank()
+ const present=options.kind!=='undefined'&&options.kind!=='null'
+ state.objectMode=present&&jsTruthy(jsGet(options,'objectMode'))
+ state.highWaterMark=present?highWaterMark(options,state.objectMode):65536
+ if(present&&jsSameValue(jsGet(options,'emitClose'),{kind:'boolean',value:false}))state.emitClose=false
+ if(present&&jsSameValue(jsGet(options,'autoDestroy'),{kind:'boolean',value:false}))state.autoDestroy=false
+ if(present){
+  const encoding=jsGet(options,'defaultEncoding')
+  if(!(encoding.kind==='undefined'||encoding.kind==='null'||(encoding.kind==='string'&&(encoding.value==='utf8'||encoding.value==='utf-8'))))return boundary('defaultEncoding')
+  if(jsTruthy(jsGet(options,'encoding')))return boundary('encoding (StringDecoder)')
+ }
+ const holder=jsHostObject(jsNull(),'ReadableState',[],false)
+ if(holder.kind==='object')weakMapSetIntrinsic(states,holder.value,state)
+ jsSet(self,'_readableState',holder)
+ if(present){
+  const readFn=jsGet(options,'read');if(jsTypeof(readFn)==='function')jsSet(self,'_read',readFn)
+  const destroyFn=jsGet(options,'destroy');if(jsTypeof(destroyFn)==='function')jsSet(self,'_destroy',destroyFn)
+  const constructFn=jsGet(options,'construct');if(jsTypeof(constructFn)==='function')return boundary('construct option')
+  if(jsTruthy(jsGet(options,'signal')))return boundary('signal option')
+ }
+ // Stream.call(this, options): EE.call(this, opts).
+ jsCallSource(r.emitter.value,self,[options],'EventEmitter',true)
+ const own=jsGet(self,'_construct')
+ if(own.kind!=='undefined'&&own.kind!=='null')return boundary('_construct')
+ return jsUndefined()
+}
+
+function member(row:NodeStreamMember,call:(self:JsValue,args:JsValue[])=>JsValue):JsValue {
+ return jsSourceCallable(row.name,row.length,row.text,true,true,(callee:JsValue,newTarget:JsValue,self:JsValue,args:JsValue[]):JsValue=>call(self,args))
+}
+function getter(row:NodeStreamMember,get:(self:JsValue)=>JsValue):JsValue {
+ return jsSourceCallable(row.name,0,row.text,false,true,(callee:JsValue,newTarget:JsValue,self:JsValue,args:JsValue[]):JsValue=>get(self))
+}
+function setterOf(row:NodeStreamMember,set:(self:JsValue,value:JsValue)=>void):JsValue {
+ return jsSourceCallable('set',1,row.setText,false,true,(callee:JsValue,newTarget:JsValue,self:JsValue,args:JsValue[]):JsValue=>{set(self,jsArg(args,0));return jsUndefined()})
+}
+function memberKey(key:string):JsValue {
+ if(key==='@@nodejs.rejection')return jsRegisteredSymbol('nodejs.rejection')
+ if(key==='@@Stream.toAsyncStreamable')return jsRegisteredSymbol('Stream.toAsyncStreamable')
+ if(key==='@@Symbol.asyncDispose')return jsWellKnownSymbol('asyncDispose')
+ if(key==='@@Symbol.asyncIterator')return jsWellKnownSymbol('asyncIterator')
+ return jsString(key)
+}
+function readGetter(key:string,self:JsValue):JsValue {
+ if(!hasState(self)){
+  if(key==='destroyed'||key==='readableEnded'||key==='readable')return {kind:'boolean',value:false}
+  return boundary('getter '+key+' without a ReadableState')
+ }
+ const s=stateOf(self)
+ if(key==='destroyed')return {kind:'boolean',value:s.destroyed}
+ if(key==='readableEnded')return {kind:'boolean',value:s.endEmitted}
+ if(key==='readableFlowing')return s.hasFlowing?{kind:'boolean',value:s.flowing}:jsNull()
+ if(key==='readableLength')return jsNumber(s.length)
+ if(key==='readableObjectMode')return {kind:'boolean',value:s.objectMode}
+ if(key==='readableHighWaterMark')return jsNumber(s.highWaterMark)
+ if(key==='readableEncoding')return jsNull()
+ if(key==='errored')return s.errored?s.erroredValue:jsNull()
+ if(key==='closed')return {kind:'boolean',value:s.closed}
+ if(key==='readableDidRead')return {kind:'boolean',value:s.dataEmitted}
+ if(key==='readable')return {kind:'boolean',value:!s.destroyed&&!s.errored&&!s.endEmitted}
+ return boundary('getter '+key)
+}
+function writeSetter(key:string,self:JsValue,value:JsValue):void {
+ if(!hasState(self))return
+ const s=stateOf(self)
+ if(key==='destroyed'){s.destroyed=jsTruthy(value);return}
+ if(key==='readable'){if(jsTruthy(value))boundary('setting readable true');else{s.ended=true;s.endEmitted=true;s.readingMore=false;s.readableListening=false;s.needReadable=false;s.emittedReadable=false}return}
+ boundary('setter '+key)
+}
+
+function installMember(r:StreamRealm,proto:JsObject,row:NodeStreamMember):void {
+ const key=memberKey(row.key)
+ if(row.accessor){
+  const get=getter(row,(self:JsValue):JsValue=>readGetter(row.key,self))
+  const set=row.setter?setterOf(row,(self:JsValue,value:JsValue):void=>writeSetter(row.key,self,value)):jsUndefined()
+  defineAccessorKey(proto,key,get,set,row.enumerable)
+  return
+ }
+ let call:(self:JsValue,args:JsValue[])=>JsValue=(self:JsValue,args:JsValue[]):JsValue=>boundary(row.key)
+ const k=row.key
+ if(k==='destroy')call=(self:JsValue,args:JsValue[]):JsValue=>destroy(self,jsArg(args,0),jsArg(args,1))
+ else if(k==='_destroy')call=(self:JsValue,args:JsValue[]):JsValue=>jsCallSource(jsArg(args,1),jsUndefined(),[jsArg(args,0)],'cb',true)
+ else if(k==='push')call=(self:JsValue,args:JsValue[]):JsValue=>({kind:'boolean',value:push(self,jsArg(args,0))})
+ else if(k==='isPaused')call=(self:JsValue,args:JsValue[]):JsValue=>{const s=stateOf(self);return {kind:'boolean',value:s.paused||(s.hasFlowing&&!s.flowing)}}
+ else if(k==='read')call=(self:JsValue,args:JsValue[]):JsValue=>read(self,jsArg(args,0))
+ else if(k==='_read')call=(self:JsValue,args:JsValue[]):JsValue=>jsThrow(jsNodeError(jsErrorClass(),'ERR_METHOD_NOT_IMPLEMENTED','The _read() method is not implemented'))
+ else if(k==='on'||k==='addListener')call=(self:JsValue,args:JsValue[]):JsValue=>on(r,self,args)
+ else if(k==='removeListener'||k==='off')call=(self:JsValue,args:JsValue[]):JsValue=>removeListener(r,self,args)
+ else if(k==='removeAllListeners')call=(self:JsValue,args:JsValue[]):JsValue=>removeAllListeners(r,self,args)
+ else if(k==='resume')call=(self:JsValue,args:JsValue[]):JsValue=>resume(self)
+ else if(k==='pause')call=(self:JsValue,args:JsValue[]):JsValue=>pause(self)
+ else if(k==='@@nodejs.rejection')call=(self:JsValue,args:JsValue[]):JsValue=>jsCallSource(jsGet(self,'destroy'),self,[jsArg(args,0)],'destroy',true)
+ // addListener and off share their originals' function objects.
+ if(k==='addListener'){defineDataKey(proto,key,jsGet(jsObjectValue(proto),'on'),row.enumerable,true,row.configurable);return}
+ if(k==='off'){defineDataKey(proto,key,jsGet(jsObjectValue(proto),'removeListener'),row.enumerable,true,row.configurable);return}
+ defineDataKey(proto,key,member(row,call),row.enumerable,true,row.configurable)
+}
+
+function boundaryStatics(target:JsValue,names:string[],label:string):void {
+ if(target.kind!=='object')return
+ for(let i=0;i<names.length;i++){
+  const name=names[i]
+  defineData(target.value,name,jsSourceCallable(name,0,'function '+name+'() { [native code] }',false,true,(callee:JsValue,newTarget:JsValue,self:JsValue,args:JsValue[]):JsValue=>
+   jsFault('t2p: node:stream '+label+'.'+name+' is not translated yet')),true,true,true)
+ }
+}
+
+function realm():StreamRealm {
+ if(realms.length>0)return realms[0]
+ const emitter=jsElectronNodeEmitter()
+ const r:StreamRealm={emitter,readable:jsUndefined(),readablePrototype:jsUndefined(),stream:jsUndefined(),streamPrototype:jsUndefined()}
+ realms.push(r)
+ // legacy.js: function Stream(opts) { EE.call(this, opts) }, inheriting EventEmitter.
+ const stream=jsSourceCallable('Stream',1,nodeStreamText,true,true,(callee:JsValue,newTarget:JsValue,self:JsValue,args:JsValue[]):JsValue=>{
+  jsCallSource(emitter.value,self,[jsArg(args,0)],'EventEmitter',true);return jsUndefined()})
+ const streamPrototype=jsGet(stream,'prototype')
+ if(stream.kind!=='object'||streamPrototype.kind!=='object'||emitter.value.kind!=='object'||emitter.prototype.kind!=='object'){jsFault('t2p: node:stream realm storage unavailable');return r}
+ stream.value.proto=emitter.value
+ streamPrototype.value.proto=emitter.prototype
+ const streamRows=nodeStreamMembers()
+ for(let i=0;i<streamRows.length;i++){
+  const row=streamRows[i]
+  defineData(streamPrototype.value,row.key,member(row,(self:JsValue,args:JsValue[]):JsValue=>jsFault('t2p: node:stream Stream.prototype.'+row.key+' is not translated yet')),row.enumerable,true,row.configurable)
+ }
+ r.stream=stream;r.streamPrototype=streamPrototype
+ const readable=jsSourceCallable('Readable',1,nodeReadableText,true,false,(callee:JsValue,newTarget:JsValue,self:JsValue,args:JsValue[]):JsValue=>construct(r,self,jsArg(args,0)))
+ const readablePrototype=jsGet(readable,'prototype')
+ if(readable.kind!=='object'||readablePrototype.kind!=='object'){jsFault('t2p: node:stream Readable storage unavailable');return r}
+ r.readable=readable;r.readablePrototype=readablePrototype
+ // ObjectSetPrototypeOf(Readable.prototype, Stream.prototype); ObjectSetPrototypeOf(Readable, Stream).
+ readable.value.proto=stream
+ readablePrototype.value.proto=streamPrototype
+ const rows=nodeReadableMembers()
+ for(let i=0;i<rows.length;i++)installMember(r,readablePrototype.value,rows[i])
+ boundaryStatics(readable,nodeReadableStatics,'Readable')
+ for(let i=0;i<nodeStreamStatics.length;i++){
+  const key=nodeStreamStatics[i],empty=jsUndefined()
+  stream.value.props.push({key:jsString(key),value:empty,getter:empty,setter:empty,accessor:key==='promises',enumerable:true,writable:key!=='promises',configurable:true,unimplemented:'node:stream.'+key})
+ }
+ defineData(stream.value,'isDestroyed',jsFunctionWithArity('isDestroyed',1,(self:JsValue,args:JsValue[]):JsValue=>{
+  const source=jsArg(args,0)
+  if(source.kind!=='object')return jsNull()
+  const reading=jsGet(source,'_readableState'),writing=jsGet(source,'_writableState')
+  if(reading.kind!=='object'&&writing.kind!=='object')return jsNull()
+  return {kind:'boolean',value:jsTruthy(jsGet(source,'destroyed'))}
+ }),true,true,true)
+ defineData(stream.value,'Stream',stream,true,true,true)
+ defineData(stream.value,'Readable',readable,true,true,true)
+ jsInstallTransformTypes(stream,readable)
+ return r
+}
+
+export function jsNodeReadable():JsValue {return realm().readable}
+
+export function jsNodeStream(): JsValue { return realm().stream }
+
+export function jsInitTransformReadable(self: JsValue): void {
+ const state=blank()
+ state.transformBytes=true;state.objectMode=false;state.highWaterMark=65536;state.sync=false
+ const holder=jsHostObject(jsNull(),'ReadableState',[],false)
+ if(holder.kind==='object')weakMapSetIntrinsic(states,holder.value,state)
+ jsSet(self,'_readableState',holder)
+}
+
+export function jsTransformReadableLength(self:JsValue, length:number, consumed:boolean):void {
+ const state=stateOf(self)
+ state.length=length
+ if(consumed)state.dataEmitted=true
+}

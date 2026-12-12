@@ -1,0 +1,4 @@
+'use t2 static'
+// Inert native observation (Electron 44.7.0 run as Node 24.21.0); no application code.
+// ASAR's realpath wrapper promisified as fs.promises.realpath; it applies fs.realpath.native's original to non-archive paths.
+export const electronNodeRealpathWrapperText="function(r,s,n){const a=splitPath(r);if(!a.isAsar)return t.apply(this,arguments);const{asarPath:o,filePath:c}=a;arguments.length<3&&(n=s,s={});const l=getOrCreateArchive(o);if(!l){const t=createError(\"INVALID_ARCHIVE\",{asarPath:o});return void nextTick(n,[t])}const u=l.realpath(c);if(!1===u){const t=createError(\"NOT_FOUND\",{asarPath:o,filePath:c});return void nextTick(n,[t])}const f=e.get(o);void 0===f?t(o,(t,r)=>{null===t?(e.set(o,r),n(null,encodeRealpathResult(i.join(r,u),s))):n(t)}):nextTick(n,[null,encodeRealpathResult(i.join(f,u),s)])}"

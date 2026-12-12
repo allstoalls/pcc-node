@@ -1,0 +1,288 @@
+{
+  "abi_sha256": "892fa862e13e5240e3cb56f2bdff144f869ca714ae82bfe4e879766f8fbb01af",
+  "boxed_parameters": true,
+  "conditional_roots": false,
+  "package": "pcc_node_runtime",
+  "public": {
+    "posixBasename": "t2p_u7063635f6e6f64655f73656d616e746963735f706f7369785f706174685f7473_s706f736978426173656e616d655f32313531",
+    "posixDirname": "t2p_u7063635f6e6f64655f73656d616e746963735f706f7369785f706174685f7473_s706f7369784469726e616d655f31383238",
+    "posixExtname": "t2p_u7063635f6e6f64655f73656d616e746963735f706f7369785f706174685f7473_s706f7369784578746e616d655f31343632",
+    "posixIsAbsolute": "t2p_u7063635f6e6f64655f73656d616e746963735f706f7369785f706174685f7473_s706f73697849734162736f6c7574655f31333337",
+    "posixNormalize": "t2p_u7063635f6e6f64655f73656d616e746963735f706f7369785f706174685f7473_s706f7369784e6f726d616c697a655f323339",
+    "posixResolvedPath": "t2p_u7063635f6e6f64655f73656d616e746963735f706f7369785f706174685f7473_s706f7369785265736f6c766564506174685f31313235"
+  },
+  "runtime_owner": "pcc_js",
+  "schema": "direct-python-link-v3",
+  "source_declarations": [
+    {
+      "kind": {
+        "Function": {
+          "params": [
+            "String"
+          ],
+          "result": "String"
+        }
+      },
+      "line": 0,
+      "linked_name": "t2p_u7063635f6e6f64655f73656d616e746963735f706f7369785f706174685f7473_s706f7369784e6f726d616c697a655f323339",
+      "source_file": "/sources/pcc-node/semantics/posix_path.ts",
+      "symbol": "posixNormalize_239",
+      "type_arguments": [],
+      "unit": "pcc_node_semantics_posix_path_ts"
+    },
+    {
+      "kind": {
+        "Function": {
+          "params": [
+            {
+              "Ref": {
+                "element": {
+                  "Vector": "String"
+                },
+                "mutable": true
+              }
+            }
+          ],
+          "result": "String"
+        }
+      },
+      "line": 0,
+      "linked_name": "t2p_u7063635f6e6f64655f73656d616e746963735f706f7369785f706174685f7473_s706f7369784a6f696e5f393133",
+      "source_file": "/sources/pcc-node/semantics/posix_path.ts",
+      "symbol": "posixJoin_913",
+      "type_arguments": [],
+      "unit": "pcc_node_semantics_posix_path_ts"
+    },
+    {
+      "kind": {
+        "Function": {
+          "params": [
+            "String"
+          ],
+          "result": "String"
+        }
+      },
+      "line": 0,
+      "linked_name": "t2p_u7063635f6e6f64655f73656d616e746963735f706f7369785f706174685f7473_s706f7369785265736f6c766564506174685f31313235",
+      "source_file": "/sources/pcc-node/semantics/posix_path.ts",
+      "symbol": "posixResolvedPath_1125",
+      "type_arguments": [],
+      "unit": "pcc_node_semantics_posix_path_ts"
+    },
+    {
+      "kind": {
+        "Function": {
+          "params": [
+            "String"
+          ],
+          "result": "Bool"
+        }
+      },
+      "line": 0,
+      "linked_name": "t2p_u7063635f6e6f64655f73656d616e746963735f706f7369785f706174685f7473_s706f73697849734162736f6c7574655f31333337",
+      "source_file": "/sources/pcc-node/semantics/posix_path.ts",
+      "symbol": "posixIsAbsolute_1337",
+      "type_arguments": [],
+      "unit": "pcc_node_semantics_posix_path_ts"
+    },
+    {
+      "kind": {
+        "Function": {
+          "params": [
+            "String"
+          ],
+          "result": "String"
+        }
+      },
+      "line": 0,
+      "linked_name": "t2p_u7063635f6e6f64655f73656d616e746963735f706f7369785f706174685f7473_s706f7369784578746e616d655f31343632",
+      "source_file": "/sources/pcc-node/semantics/posix_path.ts",
+      "symbol": "posixExtname_1462",
+      "type_arguments": [],
+      "unit": "pcc_node_semantics_posix_path_ts"
+    },
+    {
+      "kind": {
+        "Function": {
+          "params": [
+            "String"
+          ],
+          "result": "String"
+        }
+      },
+      "line": 0,
+      "linked_name": "t2p_u7063635f6e6f64655f73656d616e746963735f706f7369785f706174685f7473_s706f7369784469726e616d655f31383238",
+      "source_file": "/sources/pcc-node/semantics/posix_path.ts",
+      "symbol": "posixDirname_1828",
+      "type_arguments": [],
+      "unit": "pcc_node_semantics_posix_path_ts"
+    },
+    {
+      "kind": {
+        "Function": {
+          "params": [
+            "String",
+            "String"
+          ],
+          "result": "String"
+        }
+      },
+      "line": 0,
+      "linked_name": "t2p_u7063635f6e6f64655f73656d616e746963735f706f7369785f706174685f7473_s706f736978426173656e616d655f32313531",
+      "source_file": "/sources/pcc-node/semantics/posix_path.ts",
+      "symbol": "posixBasename_2151",
+      "type_arguments": [],
+      "unit": "pcc_node_semantics_posix_path_ts"
+    }
+  ],
+  "symbols": [
+    {
+      "python_module": "pcc_node_runtime.units.posix_path",
+      "python_name": "fn_pcc_node_semantics_posix_path_ts_posixNo_0450e7f737",
+      "source": {
+        "kind": {
+          "Function": {
+            "params": [
+              "String"
+            ],
+            "result": "String"
+          }
+        },
+        "line": 0,
+        "linked_name": "t2p_u7063635f6e6f64655f73656d616e746963735f706f7369785f706174685f7473_s706f7369784e6f726d616c697a655f323339",
+        "source_file": "/sources/pcc-node/semantics/posix_path.ts",
+        "symbol": "posixNormalize_239",
+        "type_arguments": [],
+        "unit": "pcc_node_semantics_posix_path_ts"
+      }
+    },
+    {
+      "python_module": "pcc_node_runtime.units.posix_path",
+      "python_name": "fn_pcc_node_semantics_posix_path_ts_posixJo_7b4e9d3aba",
+      "source": {
+        "kind": {
+          "Function": {
+            "params": [
+              {
+                "Ref": {
+                  "element": {
+                    "Vector": "String"
+                  },
+                  "mutable": true
+                }
+              }
+            ],
+            "result": "String"
+          }
+        },
+        "line": 0,
+        "linked_name": "t2p_u7063635f6e6f64655f73656d616e746963735f706f7369785f706174685f7473_s706f7369784a6f696e5f393133",
+        "source_file": "/sources/pcc-node/semantics/posix_path.ts",
+        "symbol": "posixJoin_913",
+        "type_arguments": [],
+        "unit": "pcc_node_semantics_posix_path_ts"
+      }
+    },
+    {
+      "python_module": "pcc_node_runtime.units.posix_path",
+      "python_name": "fn_pcc_node_semantics_posix_path_ts_posixRe_4b49cc0296",
+      "source": {
+        "kind": {
+          "Function": {
+            "params": [
+              "String"
+            ],
+            "result": "String"
+          }
+        },
+        "line": 0,
+        "linked_name": "t2p_u7063635f6e6f64655f73656d616e746963735f706f7369785f706174685f7473_s706f7369785265736f6c766564506174685f31313235",
+        "source_file": "/sources/pcc-node/semantics/posix_path.ts",
+        "symbol": "posixResolvedPath_1125",
+        "type_arguments": [],
+        "unit": "pcc_node_semantics_posix_path_ts"
+      }
+    },
+    {
+      "python_module": "pcc_node_runtime.units.posix_path",
+      "python_name": "fn_pcc_node_semantics_posix_path_ts_posixIs_5798740f39",
+      "source": {
+        "kind": {
+          "Function": {
+            "params": [
+              "String"
+            ],
+            "result": "Bool"
+          }
+        },
+        "line": 0,
+        "linked_name": "t2p_u7063635f6e6f64655f73656d616e746963735f706f7369785f706174685f7473_s706f73697849734162736f6c7574655f31333337",
+        "source_file": "/sources/pcc-node/semantics/posix_path.ts",
+        "symbol": "posixIsAbsolute_1337",
+        "type_arguments": [],
+        "unit": "pcc_node_semantics_posix_path_ts"
+      }
+    },
+    {
+      "python_module": "pcc_node_runtime.units.posix_path",
+      "python_name": "fn_pcc_node_semantics_posix_path_ts_posixEx_63eab7f275",
+      "source": {
+        "kind": {
+          "Function": {
+            "params": [
+              "String"
+            ],
+            "result": "String"
+          }
+        },
+        "line": 0,
+        "linked_name": "t2p_u7063635f6e6f64655f73656d616e746963735f706f7369785f706174685f7473_s706f7369784578746e616d655f31343632",
+        "source_file": "/sources/pcc-node/semantics/posix_path.ts",
+        "symbol": "posixExtname_1462",
+        "type_arguments": [],
+        "unit": "pcc_node_semantics_posix_path_ts"
+      }
+    },
+    {
+      "python_module": "pcc_node_runtime.units.posix_path",
+      "python_name": "fn_pcc_node_semantics_posix_path_ts_posixDi_df32d30816",
+      "source": {
+        "kind": {
+          "Function": {
+            "params": [
+              "String"
+            ],
+            "result": "String"
+          }
+        },
+        "line": 0,
+        "linked_name": "t2p_u7063635f6e6f64655f73656d616e746963735f706f7369785f706174685f7473_s706f7369784469726e616d655f31383238",
+        "source_file": "/sources/pcc-node/semantics/posix_path.ts",
+        "symbol": "posixDirname_1828",
+        "type_arguments": [],
+        "unit": "pcc_node_semantics_posix_path_ts"
+      }
+    },
+    {
+      "python_module": "pcc_node_runtime.units.posix_path",
+      "python_name": "fn_pcc_node_semantics_posix_path_ts_posixBa_84f7642a27",
+      "source": {
+        "kind": {
+          "Function": {
+            "params": [
+              "String",
+              "String"
+            ],
+            "result": "String"
+          }
+        },
+        "line": 0,
+        "linked_name": "t2p_u7063635f6e6f64655f73656d616e746963735f706f7369785f706174685f7473_s706f736978426173656e616d655f32313531",
+        "source_file": "/sources/pcc-node/semantics/posix_path.ts",
+        "symbol": "posixBasename_2151",
+        "type_arguments": [],
+        "unit": "pcc_node_semantics_posix_path_ts"
+      }
+    }
+  ]
+}

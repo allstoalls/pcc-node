@@ -1,0 +1,3 @@
+'use t2 static'
+// Inert native callable text; behavior is implemented in node_mkdir.ts.
+export const nodeMkdirText="async function mkdir(path, options) {\n  if (typeof options === 'number' || typeof options === 'string') {\n    options = { mode: options };\n  }\n  const {\n    recursive = false,\n    mode = 0o777,\n  } = options || kEmptyObject;\n  path = getValidatedPath(path);\n  validateBoolean(recursive, 'options.recursive');\n\n  return await PromisePrototypeThen(\n    binding.mkdir(\n      path,\n      parseFileMode(mode, 'mode', 0o777),\n      recursive,\n      kUsePromises,\n    ),\n    undefined,\n    handleErrorFromBinding,\n  );\n}"

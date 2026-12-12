@@ -1,0 +1,90 @@
+name: Publish pcc-node-runtime
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact version in pyproject.toml
+        type: string
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: publish-pcc-node-runtime
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.15.0'
+      - name: Validate the release and build from source
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          python - <<'PYTHON'
+          import os
+          import tomllib
+          from pathlib import Path
+          metadata = tomllib.loads(Path('./pyproject.toml').read_text())['project']
+          if (metadata['name'], metadata['version']) != ('pcc-node-runtime', os.environ['RELEASE_VERSION']):
+              raise SystemExit('Project name or release version differs')
+          PYTHON
+          python -m pip install build 'twine>=7' 'packaging>=26'
+          python -m build --outdir "$GITHUB_WORKSPACE/dist" .
+          python -m twine check --strict dist/*
+          python - <<'PYTHON'
+          import tarfile, tomllib, zipfile
+          from pathlib import Path
+          root = Path('.')
+          pkg = tomllib.loads((root / 'pyproject.toml').read_text())['tool']['hatch']['build']['targets']['wheel']['packages'][0]
+          with zipfile.ZipFile(next(Path('dist').glob('*.whl'))) as wheel:
+              paths = set(wheel.namelist())
+              for f in (root / pkg).rglob('*'):
+                  if f.is_file() and wheel.read(f.relative_to(root).as_posix()) != f.read_bytes():
+                      raise SystemExit(f'Wheel content differs for {f}')
+          with tarfile.open(next(Path('dist').glob('*.tar.gz'))) as source:
+              paths.update(source.getnames())
+          if any(path.endswith(('.ts', '.pyc')) for path in paths):
+              raise SystemExit('Unexpected source or bytecode in distribution')
+          PYTHON
+          python -m pip install dist/*.whl
+          python -m pip check
+      - name: Run the installed package checks
+        run: |
+          for test in tests/test_*.py; do
+            python -I "$test"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: distributions
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/pcc-node-runtime/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: distributions
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
