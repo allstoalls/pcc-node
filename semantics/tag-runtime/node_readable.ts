@@ -6,13 +6,20 @@
 // maybeReadMore on process.nextTick, the 'data'/'readable' listener protocol,
 // resume/pause/flow, endReadable with autoDestroy, and destroy with its
 // error/close ticks. The ReadableState is a native record behind an opaque
-// `_readableState` (its fields are not observable). Byte mode (Buffers,
-// strings, encodings), pipe, unshift, wrap, async iteration, the stream
-// operators, construct and AbortSignal keep named boundaries.
+// `_readableState` (its fields are not observable). Byte mode covers Buffer
+// chunks, setEncoding's UTF-8 StringDecoder, chunk-at-a-time and whole-buffer
+// reads (readableAddChunkPushByteMode, howMuchToRead, fromList) and the Duplex
+// end handoff that net.Socket needs. String chunks, other encodings, partial
+// chunk reads, pipe, unshift, wrap, async iteration, the stream operators,
+// construct and AbortSignal keep named boundaries.
 import {type JsValue,type JsObject,jsUndefined,jsNull,jsString,jsNumber,jsFault,jsThrow,jsGet,jsSet,jsTypeof,jsTruthy,jsObjectNew,
  jsSourceCallable,jsHostObject,newObject,jsObjectValue,defineData,defineDataKey,defineAccessor,defineAccessorKey,jsCallSource,jsFunctionWithArity,
  jsInstanceOf,jsWellKnownSymbol,jsRegisteredSymbol,jsErrorClass,jsArg,jsIsCallable,jsSameValue} from './core.ts'
 import {jsNodeError} from './node_errors.ts'
+import {type Utf8Decoder,utf8Decoder,utf8Decode} from './utf8.ts'
+import {jsNodeChunkBytes} from './node_web_crypto.ts'
+import {jsNodeFileBuffer,jsElectronNodeBuffer} from './node_buffer_boundary.ts'
+import {jsNodeDuplexEnded} from './node_net_socket.ts'
 import {jsInstallTransformTypes, jsTransformPush, jsTransformRead} from './node_transform.ts'
 import {jsNodeNextTick} from './node_ticks.ts'
 import {jsInstallNodeSession} from './node_session.ts'
@@ -25,18 +32,21 @@ declare function weakMapHasIntrinsic<K extends object,V>(map:WeakMap<K,V>,key:K)
 declare function weakMapGetIntrinsic<K extends object,V>(map:WeakMap<K,V>,key:K,fallback:V):V
 
 // ReadableState's kState bits as separate flags.
-interface RState {
+export interface RState {
  transformBytes:boolean;objectMode:boolean;ended:boolean;endEmitted:boolean;reading:boolean;constructed:boolean;sync:boolean;needReadable:boolean;emittedReadable:boolean
  readableListening:boolean;resumeScheduled:boolean;errorEmitted:boolean;emitClose:boolean;autoDestroy:boolean;destroyed:boolean;closed:boolean;closeEmitted:boolean
  readingMore:boolean;dataEmitted:boolean;errored:boolean;erroredValue:JsValue;hasFlowing:boolean;flowing:boolean;hasPaused:boolean;paused:boolean
  dataListening:boolean;endScheduled:boolean;highWaterMark:number;buffer:JsValue[];bufferIndex:number;length:number
+ // kDecoder and its StringDecoder('utf8'); encoding is '' without one.
+ hasDecoder:boolean;decoder:Utf8Decoder;encoding:string
 }
 const states=weakMapNewIntrinsic<JsObject,RState>()
 function blank():RState {
  return {transformBytes:false,objectMode:true,ended:false,endEmitted:false,reading:false,constructed:true,sync:true,needReadable:false,emittedReadable:false,
   readableListening:false,resumeScheduled:false,errorEmitted:false,emitClose:true,autoDestroy:true,destroyed:false,closed:false,closeEmitted:false,
   readingMore:false,dataEmitted:false,errored:false,erroredValue:jsUndefined(),hasFlowing:false,flowing:false,hasPaused:false,paused:false,
-  dataListening:false,endScheduled:false,highWaterMark:16,buffer:[],bufferIndex:0,length:0}
+  dataListening:false,endScheduled:false,highWaterMark:16,buffer:[],bufferIndex:0,length:0,
+  hasDecoder:false,decoder:utf8Decoder(),encoding:''}
 }
 const noState=blank()
 interface StreamRealm {emitter:JsNode24Emitter;readable:JsValue;readablePrototype:JsValue;stream:JsValue;streamPrototype:JsValue}
@@ -114,7 +124,11 @@ function canPushMore(state:RState):boolean {return !state.ended&&(state.length<s
 function push(stream:JsValue,chunk:JsValue):boolean {
  const state=stateOf(stream)
  if(state.transformBytes)return jsTransformPush(stream,chunk)
- if(!state.objectMode){boundary('push in byte mode (Buffer and string chunks)');return false}
+ if(!state.objectMode){
+  if(chunk.kind==='null'){state.reading=false;onEofChunk(stream,state);return false}
+  if(chunk.kind==='object'&&jsInstanceOf(chunk,jsElectronNodeBuffer()))return pushBytes(stream,state,chunk,jsNodeChunkBytes(chunk))
+  boundary('push in byte mode of a chunk other than a Buffer (string, TypedArray or DataView conversion)');return false
+ }
  if(chunk.kind==='null'){state.reading=false;onEofChunk(stream,state);return false}
  if(state.ended){errorOrDestroy(stream,jsNodeError(jsErrorClass(),'ERR_STREAM_PUSH_AFTER_EOF','stream.push() after EOF'));return false}
  if(state.destroyed||state.errored)return false
@@ -122,12 +136,32 @@ function push(stream:JsValue,chunk:JsValue):boolean {
  addChunk(stream,state,chunk)
  return canPushMore(state)
 }
+/** readableAddChunkPushByteMode for a Buffer chunk with its bytes. */
+function pushBytes(stream:JsValue,state:RState,chunk:JsValue,bytes:number[]):boolean {
+ if(bytes.length===0){state.reading=false;maybeReadMore(stream,state);return canPushMore(state)}
+ if(state.ended){errorOrDestroy(stream,jsNodeError(jsErrorClass(),'ERR_STREAM_PUSH_AFTER_EOF','stream.push() after EOF'));return false}
+ if(state.destroyed||state.errored)return false
+ state.reading=false
+ let value=chunk
+ if(state.hasDecoder){
+  const text=utf8Decode(state.decoder,bytes,false)
+  if(text.length===0){maybeReadMore(stream,state);return canPushMore(state)}
+  value=jsString(text)
+ }
+ addChunk(stream,state,value)
+ return canPushMore(state)
+}
+/** A chunk's length in byte mode: Buffer bytes, or UTF-16 units of a decoded string. */
+function chunkLength(chunk:JsValue):number {
+ const n=jsGet(chunk,'length')
+ return n.kind==='number'?n.value:0
+}
 function addChunk(stream:JsValue,state:RState,chunk:JsValue):void {
  if(state.flowing&&!state.sync&&state.dataListening&&state.length===0){
   state.dataEmitted=true
   emit(stream,[jsString('data'),chunk])
  }else{
-  state.length+=1
+  state.length+=state.objectMode?1:chunkLength(chunk)
   state.buffer.push(chunk)
   if(state.needReadable)emitReadable(stream)
  }
@@ -135,7 +169,14 @@ function addChunk(stream:JsValue,state:RState,chunk:JsValue):void {
 }
 function howMuchToRead(n:number,state:RState):number {
  if(n<=0||(state.length===0&&state.ended))return 0
- return 1
+ if(state.objectMode)return 1
+ if(n!==n){
+  // Only flow one buffer at a time.
+  if(state.flowing&&state.length>0)return chunkLength(state.buffer[state.bufferIndex])
+  return state.length
+ }
+ if(n<=state.length)return n
+ return state.ended?state.length:0
 }
 function read(stream:JsValue,raw:JsValue):JsValue {
  let n=0/0
@@ -170,11 +211,11 @@ function read(stream:JsValue,raw:JsValue):JsValue {
   if(!state.reading)n=howMuchToRead(nOrig,state)
  }
  let ret:JsValue=jsNull()
- if(n>0)ret=fromList(state)
+ if(n>0)ret=state.objectMode?fromList(state):fromListBytes(n,state)
  if(ret.kind==='null'){
   if(state.length<=state.highWaterMark)state.needReadable=true
   n=0
- }else state.length-=n
+ }else state.length-=state.objectMode?1:n
  if(state.length===0){
   if(!state.ended)state.needReadable=true
   if(nOrig!==n&&!(nOrig!==nOrig&&n!==n)&&state.ended)endReadable(stream)
@@ -194,8 +235,39 @@ function fromList(state:RState):JsValue {
  if(state.bufferIndex===state.buffer.length){state.buffer=[];state.bufferIndex=0}
  return ret
 }
+/** fromList(n, state) in byte mode: every buffered chunk, or the head chunk whole. */
+function fromListBytes(n:number,state:RState):JsValue {
+ if(state.length===0)return jsNull()
+ const first=state.bufferIndex,count=state.buffer.length
+ let ret:JsValue=jsNull()
+ if(n>=state.length){
+  if(state.hasDecoder){
+   let text=''
+   for(let i=first;i<count;i++){const part=state.buffer[i];if(part.kind==='string')text+=part.value}
+   ret=jsString(text)
+  }else if(count-first===1)ret=state.buffer[first]
+  else{
+   const all:number[]=[]
+   for(let i=first;i<count;i++){const part=jsNodeChunkBytes(state.buffer[i]);for(let j=0;j<part.length;j++)all.push(part[j])}
+   ret=jsNodeFileBuffer(all)
+  }
+  state.buffer=[];state.bufferIndex=0
+  return ret
+ }
+ if(n===chunkLength(state.buffer[first])){
+  ret=state.buffer[first]
+  state.bufferIndex++
+  if(state.bufferIndex===state.buffer.length){state.buffer=[];state.bufferIndex=0}
+  return ret
+ }
+ return boundary('read of part of a buffered chunk')
+}
 function onEofChunk(stream:JsValue,state:RState):void {
  if(state.ended)return
+ if(state.hasDecoder){
+  const rest=utf8Decode(state.decoder,[],true)
+  if(rest.length>0){state.buffer.push(jsString(rest));state.length+=state.objectMode?1:rest.length}
+ }
  state.ended=true
  if(state.sync)emitReadable(stream)
  else{state.needReadable=false;state.emittedReadable=true;emitReadableNT(stream)}
@@ -298,7 +370,8 @@ function endReadableNT(state:RState,stream:JsValue):void {
  if(!state.errored&&!state.closeEmitted&&!state.endEmitted&&state.length===0){
   state.endEmitted=true
   emit(stream,[jsString('end')])
-  // A Readable has no writable side, so the autoDestroy branch applies.
+  // A Duplex hands its writable side over (endWritableNT or the joint autoDestroy).
+  if(jsNodeDuplexEnded(stream,state.autoDestroy))return
   if(state.autoDestroy)jsCallSource(jsGet(stream,'destroy'),stream,[],'destroy',true)
  }
 }
@@ -380,7 +453,7 @@ function readGetter(key:string,self:JsValue):JsValue {
  if(key==='readableLength')return jsNumber(s.length)
  if(key==='readableObjectMode')return {kind:'boolean',value:s.objectMode}
  if(key==='readableHighWaterMark')return jsNumber(s.highWaterMark)
- if(key==='readableEncoding')return jsNull()
+ if(key==='readableEncoding')return s.hasDecoder?jsString(s.encoding):jsNull()
  if(key==='errored')return s.errored?s.erroredValue:jsNull()
  if(key==='closed')return {kind:'boolean',value:s.closed}
  if(key==='readableDidRead')return {kind:'boolean',value:s.dataEmitted}
@@ -395,6 +468,26 @@ function writeSetter(key:string,self:JsValue,value:JsValue):void {
  boundary('setter '+key)
 }
 
+/** Readable.prototype.setEncoding(enc) with new StringDecoder(enc); UTF-8 only here. */
+function setEncoding(stream:JsValue,enc:JsValue):JsValue {
+ let utf8=enc.kind==='undefined'||enc.kind==='null'||(enc.kind==='string'&&enc.value==='')
+ if(enc.kind==='string'){const v=enc.value;utf8=utf8||v==='utf8'||v==='utf-8'||v==='UTF8'||v==='UTF-8'||v==='Utf8'||v==='Utf-8'}
+ if(!utf8)return boundary('setEncoding for an encoding other than UTF-8 (StringDecoder)')
+ const state=stateOf(stream)
+ if(state.transformBytes)return boundary('setEncoding on a Transform')
+ const decoder=utf8Decoder()
+ state.hasDecoder=true;state.decoder=decoder;state.encoding='utf8'
+ // Convert the Buffers already stored.
+ let content=''
+ for(let i=state.bufferIndex;i<state.buffer.length;i++){
+  const part=state.buffer[i]
+  content+=part.kind==='string'?part.value:utf8Decode(decoder,jsNodeChunkBytes(part),false)
+ }
+ state.buffer=[];state.bufferIndex=0
+ if(content!=='')state.buffer.push(jsString(content))
+ state.length=content.length
+ return stream
+}
 function installMember(r:StreamRealm,proto:JsObject,row:NodeStreamMember):void {
  const key=memberKey(row.key)
  if(row.accessor){
@@ -410,6 +503,7 @@ function installMember(r:StreamRealm,proto:JsObject,row:NodeStreamMember):void {
  else if(k==='push')call=(self:JsValue,args:JsValue[]):JsValue=>({kind:'boolean',value:push(self,jsArg(args,0))})
  else if(k==='isPaused')call=(self:JsValue,args:JsValue[]):JsValue=>{const s=stateOf(self);return {kind:'boolean',value:s.paused||(s.hasFlowing&&!s.flowing)}}
  else if(k==='read')call=(self:JsValue,args:JsValue[]):JsValue=>read(self,jsArg(args,0))
+ else if(k==='setEncoding')call=(self:JsValue,args:JsValue[]):JsValue=>setEncoding(self,jsArg(args,0))
  else if(k==='_read')call=(self:JsValue,args:JsValue[]):JsValue=>jsThrow(jsNodeError(jsErrorClass(),'ERR_METHOD_NOT_IMPLEMENTED','The _read() method is not implemented'))
  else if(k==='on'||k==='addListener')call=(self:JsValue,args:JsValue[]):JsValue=>on(r,self,args)
  else if(k==='removeListener'||k==='off')call=(self:JsValue,args:JsValue[]):JsValue=>removeListener(r,self,args)
@@ -494,3 +588,26 @@ export function jsTransformReadableLength(self:JsValue, length:number, consumed:
  state.length=length
  if(consumed)state.dataEmitted=true
 }
+
+/** A byte-mode ReadableState for a Duplex constructed natively (net.Socket):
+ * emitClose and autoDestroy as its options set them, the default 64 KiB mark. */
+export function jsNodeReadableInitBytes(self:JsValue,emitClose:boolean,autoDestroy:boolean):void {
+ jsInstallNodeSession()
+ const state=blank()
+ state.objectMode=false;state.highWaterMark=65536;state.emitClose=emitClose;state.autoDestroy=autoDestroy
+ const holder=jsHostObject(jsNull(),'ReadableState',[],false)
+ if(holder.kind==='object')weakMapSetIntrinsic(states,holder.value,state)
+ jsSet(self,'_readableState',holder)
+}
+/** The stream's ReadableState record, for the Duplex members that share it. */
+export function jsNodeReadableState(stream:JsValue):RState {return stateOf(stream)}
+/** onStreamRead's stream.push(buf) with a fresh Buffer over native bytes. */
+export function jsNodeReadablePushBytes(stream:JsValue,bytes:number[]):boolean {
+ const state=stateOf(stream)
+ if(bytes.length===0)return pushBytes(stream,state,jsNull(),bytes)
+ return pushBytes(stream,state,jsNodeFileBuffer(bytes),bytes)
+}
+/** Readable.prototype for the Duplex prototype chain. */
+export function jsNodeReadablePrototype():JsValue {return realm().readablePrototype}
+/** The Stream constructor's EventEmitter, which Duplex's Stream.call reaches. */
+export function jsNodeStreamEmitter():JsNode24Emitter {return realm().emitter}
