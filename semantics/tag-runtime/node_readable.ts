@@ -9,17 +9,19 @@
 // `_readableState` (its fields are not observable). Byte mode covers Buffer
 // chunks, setEncoding's UTF-8 StringDecoder, chunk-at-a-time and whole-buffer
 // reads (readableAddChunkPushByteMode, howMuchToRead, fromList) and the Duplex
-// end handoff that net.Socket needs. String chunks, other encodings, partial
-// chunk reads, pipe, unshift, wrap, async iteration, the stream operators,
-// construct and AbortSignal keep named boundaries.
+// end handoff that net.Socket needs. pipe() and unpipe() follow readable.js,
+// with awaitDrainWriters and pipeOnDrain; its dest !== process.stdout test does
+// not create process.stdout. String chunks, other encodings, partial chunk
+// reads, unshift, wrap, async iteration, the stream operators, construct and
+// AbortSignal keep named boundaries.
 import {type JsValue,type JsObject,jsUndefined,jsNull,jsString,jsNumber,jsFault,jsThrow,jsGet,jsSet,jsTypeof,jsTruthy,jsObjectNew,
  jsSourceCallable,jsHostObject,newObject,jsObjectValue,defineData,defineDataKey,defineAccessor,defineAccessorKey,jsCallSource,jsFunctionWithArity,
- jsInstanceOf,jsWellKnownSymbol,jsRegisteredSymbol,jsErrorClass,jsArg,jsIsCallable,jsSameValue} from './core.ts'
+ jsInstanceOf,jsWellKnownSymbol,jsRegisteredSymbol,jsErrorClass,jsArg,jsIsCallable,jsSameValue,jsStrictEqual,jsBoolean} from './core.ts'
 import {jsNodeError} from './node_errors.ts'
 import {type Utf8Decoder,utf8Decoder,utf8Decode} from './utf8.ts'
 import {jsNodeChunkBytes} from './node_web_crypto.ts'
 import {jsNodeFileBuffer,jsElectronNodeBuffer} from './node_buffer_boundary.ts'
-import {jsNodeDuplexEnded} from './node_net_socket.ts'
+import {jsNodeDuplexEnded,jsNodeIsProcessStdout,jsNodeWritableNeedDrain,jsNodeHasWritableState,jsNodeWritableErrorEmitted,jsNodeDuplexErrorOrDestroy} from './node_net_socket.ts'
 import {jsInstallTransformTypes, jsTransformPush, jsTransformRead} from './node_transform.ts'
 import {jsNodeNextTick} from './node_ticks.ts'
 import {jsInstallNodeSession} from './node_session.ts'
@@ -39,6 +41,9 @@ export interface RState {
  dataListening:boolean;endScheduled:boolean;highWaterMark:number;buffer:JsValue[];bufferIndex:number;length:number
  // kDecoder and its StringDecoder('utf8'); encoding is '' without one.
  hasDecoder:boolean;decoder:Utf8Decoder;encoding:string
+ // pipes, and awaitDrainWriters: one writer (null when none) or, with
+ // kMultiAwaitDrain, the SafeSet of writers.
+ pipes:JsValue[];awaitDrain:JsValue;multiAwaitDrain:boolean;awaitDrainSet:JsValue[]
 }
 const states=weakMapNewIntrinsic<JsObject,RState>()
 function blank():RState {
@@ -46,7 +51,7 @@ function blank():RState {
   readableListening:false,resumeScheduled:false,errorEmitted:false,emitClose:true,autoDestroy:true,destroyed:false,closed:false,closeEmitted:false,
   readingMore:false,dataEmitted:false,errored:false,erroredValue:jsUndefined(),hasFlowing:false,flowing:false,hasPaused:false,paused:false,
   dataListening:false,endScheduled:false,highWaterMark:16,buffer:[],bufferIndex:0,length:0,
-  hasDecoder:false,decoder:utf8Decoder(),encoding:''}
+  hasDecoder:false,decoder:utf8Decoder(),encoding:'',pipes:[],awaitDrain:jsNull(),multiAwaitDrain:false,awaitDrainSet:[]}
 }
 const noState=blank()
 interface StreamRealm {emitter:JsNode24Emitter;readable:JsValue;readablePrototype:JsValue;stream:JsValue;streamPrototype:JsValue}
@@ -156,8 +161,13 @@ function chunkLength(chunk:JsValue):number {
  const n=jsGet(chunk,'length')
  return n.kind==='number'?n.value:0
 }
+function clearAwaitDrain(state:RState):void {
+ if(state.multiAwaitDrain)state.awaitDrainSet=[]
+ else state.awaitDrain=jsNull()
+}
 function addChunk(stream:JsValue,state:RState,chunk:JsValue):void {
  if(state.flowing&&!state.sync&&state.dataListening&&state.length===0){
+  clearAwaitDrain(state)
   state.dataEmitted=true
   emit(stream,[jsString('data'),chunk])
  }else{
@@ -215,7 +225,10 @@ function read(stream:JsValue,raw:JsValue):JsValue {
  if(ret.kind==='null'){
   if(state.length<=state.highWaterMark)state.needReadable=true
   n=0
- }else state.length-=state.objectMode?1:n
+ }else{
+  state.length-=state.objectMode?1:n
+  clearAwaitDrain(state)
+ }
  if(state.length===0){
   if(!state.ended)state.needReadable=true
   if(nOrig!==n&&!(nOrig!==nOrig&&n!==n)&&state.ended)endReadable(stream)
@@ -361,6 +374,145 @@ function flow(stream:JsValue):void {
  const state=stateOf(stream)
  while(state.flowing&&jsCallSource(jsGet(stream,'read'),stream,[],'read',true).kind!=='null'){}
 }
+// --- readable.js pipe and unpipe ---
+function indexOfStrict(list:JsValue[],value:JsValue):number {
+ for(let i=0;i<list.length;i++)if(jsStrictEqual(list[i],value))return i
+ return -1
+}
+function without(list:JsValue[],index:number):JsValue[] {
+ const out:JsValue[]=[]
+ for(let i=0;i<list.length;i++)if(i!==index)out.push(list[i])
+ return out
+}
+function listen(target:JsValue,method:string,event:string,fn:JsValue):void {jsCallSource(jsGet(target,method),target,[jsString(event),fn],method,true)}
+function pipeOnDrain(src:JsValue,dest:JsValue):JsValue {
+ return jsFunctionWithArity('pipeOnDrainFunctionResult',0,(self:JsValue,args:JsValue[]):JsValue=>{
+  const state=stateOf(src)
+  // A SafeSet is never the writer itself.
+  if(!state.multiAwaitDrain&&jsStrictEqual(state.awaitDrain,dest))state.awaitDrain=jsNull()
+  else if(state.multiAwaitDrain){const i=indexOfStrict(state.awaitDrainSet,dest);if(i>=0)state.awaitDrainSet=without(state.awaitDrainSet,i)}
+  const drained=state.multiAwaitDrain?state.awaitDrainSet.length===0:!jsTruthy(state.awaitDrain)
+  if(drained&&state.dataListening)jsCallSource(jsGet(src,'resume'),src,[],'resume',true)
+  return jsUndefined()
+ })
+}
+function pipe(src:JsValue,dest:JsValue,pipeOpts:JsValue):JsValue {
+ const state=stateOf(src)
+ if(state.pipes.length===1&&!state.multiAwaitDrain){
+  state.multiAwaitDrain=true
+  state.awaitDrainSet=jsTruthy(state.awaitDrain)?[state.awaitDrain]:[]
+ }
+ state.pipes.push(dest)
+ let doEnd=true
+ if(jsTruthy(pipeOpts)){const end=jsGet(pipeOpts,'end');if(end.kind==='boolean'&&!end.value)doEnd=false}
+ if(doEnd&&jsNodeIsProcessStdout(dest))doEnd=false
+ let cleanedUp=false
+ let ondrain:JsValue=jsUndefined(),onunpipe:JsValue=jsUndefined(),ondata:JsValue=jsUndefined(),onerror:JsValue=jsUndefined()
+ let onclose:JsValue=jsUndefined(),onfinish:JsValue=jsUndefined()
+ const unpipeFn=jsFunctionWithArity('unpipe',0,(self:JsValue,args:JsValue[]):JsValue=>{jsCallSource(jsGet(src,'unpipe'),src,[dest],'unpipe',true);return jsUndefined()})
+ const onend=jsFunctionWithArity('onend',0,(self:JsValue,args:JsValue[]):JsValue=>{jsCallSource(jsGet(dest,'end'),dest,[],'end',true);return jsUndefined()})
+ const endFn=doEnd?onend:unpipeFn
+ if(state.endEmitted)jsNodeNextTick(():void=>{jsCallSource(endFn,jsUndefined(),[],'endFn',true)})
+ else listen(src,'once','end',endFn)
+ const cleanup=():void=>{
+  listen(dest,'removeListener','close',onclose)
+  listen(dest,'removeListener','finish',onfinish)
+  if(ondrain.kind!=='undefined')listen(dest,'removeListener','drain',ondrain)
+  listen(dest,'removeListener','error',onerror)
+  listen(dest,'removeListener','unpipe',onunpipe)
+  listen(src,'removeListener','end',onend)
+  listen(src,'removeListener','end',unpipeFn)
+  listen(src,'removeListener','data',ondata)
+  cleanedUp=true
+  if(ondrain.kind!=='undefined'&&(state.multiAwaitDrain||jsTruthy(state.awaitDrain))&&jsNodeWritableNeedDrain(dest))
+   jsCallSource(ondrain,jsUndefined(),[],'ondrain',true)
+ }
+ onunpipe=jsFunctionWithArity('onunpipe',2,(self:JsValue,args:JsValue[]):JsValue=>{
+  const info=jsArg(args,1)
+  if(jsStrictEqual(jsArg(args,0),src)&&jsTruthy(info)){
+   const unpiped=jsGet(info,'hasUnpiped')
+   if(unpiped.kind==='boolean'&&!unpiped.value){jsSet(info,'hasUnpiped',jsBoolean(true));cleanup()}
+  }
+  return jsUndefined()
+ })
+ listen(dest,'on','unpipe',onunpipe)
+ const pause=():void=>{
+  if(!cleanedUp){
+   if(state.pipes.length===1&&jsStrictEqual(state.pipes[0],dest)){state.awaitDrain=dest;state.multiAwaitDrain=false}
+   else if(state.pipes.length>1&&indexOfStrict(state.pipes,dest)>=0&&indexOfStrict(state.awaitDrainSet,dest)<0)state.awaitDrainSet.push(dest)
+   jsCallSource(jsGet(src,'pause'),src,[],'pause',true)
+  }
+  if(ondrain.kind==='undefined'){
+   ondrain=pipeOnDrain(src,dest)
+   listen(dest,'on','drain',ondrain)
+  }
+ }
+ ondata=jsFunctionWithArity('ondata',1,(self:JsValue,args:JsValue[]):JsValue=>{
+  try{
+   const ret=jsCallSource(jsGet(dest,'write'),dest,[jsArg(args,0)],'write',true)
+   if(ret.kind==='boolean'&&!ret.value)pause()
+  }catch(error){jsCallSource(jsGet(dest,'destroy'),dest,[error as JsValue],'destroy',true)}
+  return jsUndefined()
+ })
+ listen(src,'on','data',ondata)
+ onerror=jsFunctionWithArity('onerror',1,(self:JsValue,args:JsValue[]):JsValue=>{
+  const er=jsArg(args,0)
+  jsCallSource(unpipeFn,jsUndefined(),[],'unpipe',true)
+  listen(dest,'removeListener','error',onerror)
+  if(listenerCount(dest,'error')===0){
+   // const s = dest._writableState || dest._readableState
+   if(jsNodeHasWritableState(dest)){
+    if(!jsNodeWritableErrorEmitted(dest))jsNodeDuplexErrorOrDestroy(dest,er)
+    else emit(dest,[jsString('error'),er])
+   }else if(hasState(dest)&&!stateOf(dest).errorEmitted)errorOrDestroy(dest,er)
+   else emit(dest,[jsString('error'),er])
+  }
+  return jsUndefined()
+ })
+ // prependListener(dest, 'error', onerror) of internal/streams/legacy.js.
+ if(jsTypeof(jsGet(dest,'prependListener'))!=='function')return boundary('pipe into an emitter without prependListener')
+ listen(dest,'prependListener','error',onerror)
+ onclose=jsFunctionWithArity('onclose',0,(self:JsValue,args:JsValue[]):JsValue=>{
+  listen(dest,'removeListener','finish',onfinish)
+  jsCallSource(unpipeFn,jsUndefined(),[],'unpipe',true)
+  return jsUndefined()
+ })
+ listen(dest,'once','close',onclose)
+ onfinish=jsFunctionWithArity('onfinish',0,(self:JsValue,args:JsValue[]):JsValue=>{
+  listen(dest,'removeListener','close',onclose)
+  jsCallSource(unpipeFn,jsUndefined(),[],'unpipe',true)
+  return jsUndefined()
+ })
+ listen(dest,'once','finish',onfinish)
+ emit(dest,[jsString('pipe'),src])
+ const needDrain=jsGet(dest,'writableNeedDrain')
+ if(needDrain.kind==='boolean'&&needDrain.value)pause()
+ else if(!state.flowing)jsCallSource(jsGet(src,'resume'),src,[],'resume',true)
+ return dest
+}
+function unpipe(self:JsValue,dest:JsValue):JsValue {
+ const state=stateOf(self)
+ const info=jsObjectNew()
+ jsSet(info,'hasUnpiped',jsBoolean(false))
+ if(state.pipes.length===0)return self
+ if(!jsTruthy(dest)){
+  const dests=state.pipes
+  state.pipes=[]
+  jsCallSource(jsGet(self,'pause'),self,[],'pause',true)
+  for(let i=0;i<dests.length;i++){
+   const each=jsObjectNew()
+   jsSet(each,'hasUnpiped',jsBoolean(false))
+   emit(dests[i],[jsString('unpipe'),self,each])
+  }
+  return self
+ }
+ const index=indexOfStrict(state.pipes,dest)
+ if(index===-1)return self
+ state.pipes=without(state.pipes,index)
+ if(state.pipes.length===0)jsCallSource(jsGet(self,'pause'),self,[],'pause',true)
+ emit(dest,[jsString('unpipe'),self,info])
+ return self
+}
 function endReadable(stream:JsValue):void {
  const state=stateOf(stream)
  if(!state.endEmitted&&!state.endScheduled){state.ended=true;state.endScheduled=true;jsNodeNextTick(():void=>endReadableNT(state,stream))}
@@ -503,6 +655,8 @@ function installMember(r:StreamRealm,proto:JsObject,row:NodeStreamMember):void {
  else if(k==='push')call=(self:JsValue,args:JsValue[]):JsValue=>({kind:'boolean',value:push(self,jsArg(args,0))})
  else if(k==='isPaused')call=(self:JsValue,args:JsValue[]):JsValue=>{const s=stateOf(self);return {kind:'boolean',value:s.paused||(s.hasFlowing&&!s.flowing)}}
  else if(k==='read')call=(self:JsValue,args:JsValue[]):JsValue=>read(self,jsArg(args,0))
+ else if(k==='pipe')call=(self:JsValue,args:JsValue[]):JsValue=>pipe(self,jsArg(args,0),jsArg(args,1))
+ else if(k==='unpipe')call=(self:JsValue,args:JsValue[]):JsValue=>unpipe(self,jsArg(args,0))
  else if(k==='setEncoding')call=(self:JsValue,args:JsValue[]):JsValue=>setEncoding(self,jsArg(args,0))
  else if(k==='_read')call=(self:JsValue,args:JsValue[]):JsValue=>jsThrow(jsNodeError(jsErrorClass(),'ERR_METHOD_NOT_IMPLEMENTED','The _read() method is not implemented'))
  else if(k==='on'||k==='addListener')call=(self:JsValue,args:JsValue[]):JsValue=>on(r,self,args)

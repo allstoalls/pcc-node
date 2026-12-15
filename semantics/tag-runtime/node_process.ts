@@ -9,12 +9,14 @@ import { type JsValue, type JsCall, jsUndefined, jsNumber, jsString, jsBoolean, 
   jsFunctionWithArity, jsNativeFunctionNew, defineData, defineAccessor, jsTruthy,
   jsToNumber, jsToInt32, jsToString, jsArrayNew, jsThrow, jsFault, jsTypeErrorClass,
   jsRangeErrorClass, jsStrictEqual, jsInstallRealmExit, jsRunHostSession, jsReleaseHostSession,
-  jsDrainJobs, jsCheckEntryCompletion } from './core.ts'
+  jsDrainJobs, jsCheckEntryCompletion, jsSourceCallable } from './core.ts'
 import { hostProcessWorkingDirectory, hostProcessPlatform, hostProcessId, hostProcessExit, hostProcessFinishIo } from './host_process.ts'
 import { jsNodeError, jsNodeReceived, jsNodeRangeReceived } from './node_errors.ts'
 import { jsNodeEnvironment } from './node_environment.ts'
 import { jsNodeNextTick } from './node_ticks.ts'
 import { jsInstallNodeSession } from './node_session.ts'
+import { jsNodeProcessStdout } from './node_net_socket.ts'
+import { nodeStdoutGetterCallable } from './node_child_process_metadata.ts'
 
 interface Listener {
   event: string
@@ -331,6 +333,11 @@ export function jsElectronNodeProcess(): JsValue {
   }
   process.value.internal.keys.push('versions')
   defineData(process.value, 'versions', versions, true, false, true)
+  // is_main_thread.js defineStream('stdout', getStdout): a lazy, configurable getter.
+  process.value.internal.keys.push('stdout')
+  const getter = nodeStdoutGetterCallable
+  defineAccessor(process.value, 'stdout', jsSourceCallable(getter.name, getter.length, getter.text, false, true,
+    (callee: JsValue, newTarget: JsValue, self: JsValue, args: JsValue[]): JsValue => jsNodeProcessStdout()), jsUndefined(), true)
   versionsInstalled = true
   return process
 }
