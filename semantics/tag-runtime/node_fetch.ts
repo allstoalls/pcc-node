@@ -9,7 +9,7 @@ import {type PromiseCapability,jsPromiseCapability,jsPromiseAwait,jsPromiseMarkH
 import {type HttpLocation,nodeHttpLocation} from './node_http_location.ts'
 import {jsNodeURLGlobal} from './node_file_url.ts'
 import {jsConstruct,jsHasProperty} from './core.ts'
-import {hostTcpConnect,hostTcpSend,hostTcpReceive,hostTcpClose} from './host_tcp.ts'
+import {hostTcpConnect,hostTcpConnectTls,hostTcpSend,hostTcpReceive,hostTcpClose} from './host_tcp.ts'
 import {type Utf8Decoder,utf8Encode,utf8Decoder,utf8Decode} from './utf8.ts'
 import {jsNodeGlobalTimer} from './node_global_timers.ts'
 import {type JsNodeBodySource,jsNodeBodySource} from './node_web_stream.ts'
@@ -252,7 +252,17 @@ function newResponse(target:JsValue,self:JsValue,args:JsValue[]):JsValue {
 }
 function pump(x:Exchange):void{
  if(x.stopped)return
- if(x.key===0){const open=hostTcpConnect(x.url.port===''?80:jsToNumber(jsString(x.url.port)));if(open.code!==''){failed(x,error());return}x.key=open.count}
+ if(x.key===0){
+  // https: one verified TLS client stream to the URL host (brackets removed
+  // from an IPv6 literal); http: the numeric IPv4 loopback only.
+  const tls=x.url.protocol==='https:',name=utf16UnitsIntrinsic(x.url.hostname)
+  const port=x.url.port===''?(tls?443:80):jsToNumber(jsString(x.url.port))
+  const host=name.length>1&&name[0]===91?utf16StringIntrinsic(name,1,name.length-1):x.url.hostname
+  const open=tls?hostTcpConnectTls(port,utf8Encode(host)):hostTcpConnect(port)
+  if(tls&&open.stage==='unsupported'){jsFault('t2p: fetch over TLS is not qualified on this target');return}
+  if(open.code!==''){failed(x,error());return}
+  x.key=open.count
+ }
  if(x.sent<x.wire.length){
   const part:number[]=[]
   let n=x.wire.length-x.sent;if(n>16384)n=16384
@@ -300,7 +310,7 @@ function start(args:JsValue[],result:PromiseCapability):void{
  if(input.kind!=='string'||init.kind!=='object'){jsFault('t2p: fetch requires its admitted URL and request dictionary');return}
  const url=nodeHttpLocation(input.value)
  if(!url.selected||url.href===''){jsThrowTypeError('Invalid URL');return}
- if(url.protocol!=='http:'||url.hostname!=='127.0.0.1'){jsFault('t2p: fetch needs a qualified remote or TLS transport');return}
+ if(url.protocol!=='https:'&&(url.protocol!=='http:'||url.hostname!=='127.0.0.1')){jsFault('t2p: fetch needs a qualified remote or TLS transport');return}
  if(url.username!==''||url.password!==''){jsThrowTypeError('Request cannot contain credentials in the URL');return}
  const rawMethod=jsGet(init,'method'),rawHeaders=jsGet(init,'headers'),body=jsGet(init,'body'),redirect=jsGet(init,'redirect'),signal=jsGet(init,'signal')
  const method=rawMethod.kind==='undefined'?'GET':jsToString(rawMethod)
