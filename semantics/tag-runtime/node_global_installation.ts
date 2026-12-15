@@ -24,6 +24,7 @@ import {jsEventTargetClass} from './event_target.ts'
 import {jsNodePerformance,jsNodePerformanceClass} from './node_performance.ts'
 
 function nativeValue(name:string):JsValue {
+  if(electronMainProfile&&(name==="process"||name==="setTimeout"||name==="setInterval"||name==="setImmediate"))return electronMainValue(name)
   const common=jsStandardGlobal(name)
   if(common.kind!=='undefined')return common
   if(electronNodeProfile && (name==="AbortSignal"||name==="AbortController"))return jsNodeAbortClass(name==="AbortController")
@@ -57,11 +58,28 @@ let globalValue: JsValue = jsUndefined()
 // jsElectronNodeGlobal* entries, which select it before first use.
 let electronNodeProfile=false
 export function jsSelectElectronNodeProfile():JsValue {
+  if(electronMainProfile)return jsFault('t2p: the Electron main global profile is not the run-as-Node profile')
   if(globalValue.kind!=='undefined'){
     if(!electronNodeProfile)return jsFault('t2p: the Node 22 global object exists before the Electron run-as-Node global profile was selected')
     return globalValue
   }
   electronNodeProfile=true
+  return globalValue
+}
+// The Electron 44.7.0 main process has the run-as-Node inventory, in the same
+// order and with the same descriptors, except for two kinds of values. Its
+// process is the main process, and setTimeout, setInterval and setImmediate
+// are Electron's uv-loop wrappers. The main profile's resolver supplies them.
+let electronMainProfile=false
+let electronMainValue:(name:string)=>JsValue=(name:string):JsValue=>jsFault('t2p: Electron main global profile is not selected')
+export function jsSelectElectronMainProfile(resolve:(name:string)=>JsValue):JsValue {
+  if(globalValue.kind!=='undefined'){
+    if(!electronMainProfile)return jsFault('t2p: the Node global object exists before the Electron main global profile was selected')
+    return globalValue
+  }
+  electronNodeProfile=true
+  electronMainProfile=true
+  electronMainValue=resolve
   return globalValue
 }
 
