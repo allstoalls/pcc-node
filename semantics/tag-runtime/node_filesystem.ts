@@ -43,7 +43,8 @@ function makeConstants(rows:NodeFilesystemConstant[],extensible:boolean):JsValue
  object.extensible=extensible
  return jsObjectValue(object)
 }
-function accessMode(value:JsValue):number {
+// binding.access validates mode in C++ after getValidatedPath(path).
+export function nodeFilesystemAccessMode(value:JsValue):number {
   if(value.kind==='undefined'||value.kind==='null')return 0
   if(value.kind!=='number'){
     jsThrow(jsNodeNativeError(jsTypeErrorClass(),'ERR_INVALID_ARG_TYPE','mode must be int32 or null/undefined'));return 0
@@ -57,7 +58,7 @@ function accessMode(value:JsValue):number {
 function accessCall(self:JsValue,args:JsValue[]):JsValue {
   const result=jsPromiseCapability()
   try {
-    const path=nodeFilesystemPath(jsArg(args,0)),mode=accessMode(jsArg(args,1))
+    const path=nodeFilesystemPath(jsArg(args,0)),mode=nodeFilesystemAccessMode(jsArg(args,1))
     nodeFilesystemStart()
     const native=jsPromiseCapability()
     const forwarded=jsPromiseThenIntrinsic(native.promise,jsUndefined(),jsFunctionWithArity('handleErrorFromBinding',1,(self:JsValue,args:JsValue[]):JsValue=>jsThrow(jsArg(args,0))))

@@ -1,8 +1,10 @@
 'use t2 static'
 // Node24 event storage and ordering. Node22's branded process profile is separate.
-import { jsReplaceProperties,type JsValue,type Property,jsUndefined,jsNull,jsString,jsNumber,jsBoolean,jsObjectNew,jsObjectValue,objectPrototype,newObject,jsGet,jsGetKey,jsGetIndex,jsSet,jsSetKey,jsDefine,defineData,defineDataKey,jsDeleteKeyMode,jsArg,jsTypeof,jsTruthy,jsStrictEqual,jsSameValue,jsToNumber,jsRelational,jsCall,jsCallSource,jsSourceCallable,jsArrayNew,jsArrayGlobal,jsObjectGlobal,jsReflectGlobal,jsSymbolGlobal,jsThrow,jsTypeErrorClass,jsRangeErrorClass,jsFault,jsForOfStart,jsForOfNext,jsForOfAt,jsForOfClose} from './core.ts'
+import { jsReplaceProperties,jsCallMethod,jsIsArray,jsFunctionWithArity,jsSourceAsyncFunction,type JsValue,type Property,jsUndefined,jsNull,jsString,jsNumber,jsBoolean,jsObjectNew,jsObjectValue,objectPrototype,newObject,jsGet,jsGetKey,jsGetIndex,jsSet,jsSetKey,jsDefine,defineData,defineDataKey,jsDeleteKeyMode,jsArg,jsTypeof,jsTruthy,jsStrictEqual,jsSameValue,jsToNumber,jsRelational,jsCall,jsCallSource,jsSourceCallable,jsArrayNew,jsArrayGlobal,jsObjectGlobal,jsReflectGlobal,jsSymbolGlobal,jsThrow,jsTypeErrorClass,jsRangeErrorClass,jsFault,jsForOfStart,jsForOfNext,jsForOfAt,jsForOfClose} from './core.ts'
 import {jsNodeError,jsNodeReceived,jsNodeRangeReceived} from './node_errors.ts'
 import {type JsEmitterMethod,type JsEmitterProperty,jsEmitterMethods,jsEmitterProperties} from './node24_event_metadata.ts'
+import {jsPromiseCapability} from './promise.ts'
+import {nodeEventsOnceText} from './node24_export_metadata.ts'
 
 export interface JsNode24Emitter {value:JsValue;prototype:JsValue;shape:JsValue;capture:JsValue;emitting:JsValue;errorMonitor:JsValue;rejection:JsValue;max:JsValue;slice:JsValue;ownKeys:JsValue;getPrototype:JsValue}
 export function jsEmitterInvoke(value:JsValue,key:string,args:()=>JsValue[],label:string):JsValue {const callee=jsGet(value,key);return jsCallSource(callee,value,args(),label,true)}
@@ -150,6 +152,42 @@ function listenerCount(self:JsValue,type:JsValue,callback:JsValue):JsValue {
  for(let i=0;jsRelational(jsNumber(i),length,'Lt');i++)if(jsStrictEqual(jsGetIndex(value,i),callback)||jsStrictEqual(jsGet(jsGetIndex(value,i),'listener'),callback))count++
  return jsNumber(count)
 }
+// Node 24's async function once(emitter, name, options = kEmptyObject): the
+// returned promise adopts one built here, which settles with the listener
+// arguments or the first 'error'. AbortSignal options and EventTarget
+// emitters keep named boundaries.
+function staticOnce(args:JsValue[]):JsValue {
+ const outer=jsPromiseCapability()
+ try {
+  const emitter=jsArg(args,0),name=jsArg(args,1),options=jsArg(args,2)
+  if(options.kind!=='undefined'){
+   // validateObject(options, 'options'), then validateAbortSignal(signal).
+   if(options.kind!=='object'||jsTypeof(options)!=='object'||jsIsArray(options))invalid('options','object',options)
+   if(jsGet(options,'signal').kind!=='undefined')jsFault('t2p: events.once options.signal needs its AbortSignal listener protocol')
+  }
+  const inner=jsPromiseCapability()
+  try {
+   let errorListener:JsValue=jsUndefined()
+   const resolver=jsFunctionWithArity('resolver',0,(self:JsValue,values:JsValue[]):JsValue=>{
+    if(jsTypeof(jsGet(emitter,'removeListener'))==='function')jsCallMethod(emitter,'removeListener',[jsString('error'),errorListener])
+    jsCall(inner.resolve,jsUndefined(),[jsArrayNew(values)])
+    return jsUndefined()
+   })
+   errorListener=jsFunctionWithArity('errorListener',1,(self:JsValue,values:JsValue[]):JsValue=>{
+    jsCallMethod(emitter,'removeListener',[name,resolver])
+    jsCall(inner.reject,jsUndefined(),[jsArg(values,0)])
+    return jsUndefined()
+   })
+   // eventTargetAgnosticAddListener(emitter, name, resolver, { once: true })
+   if(jsTypeof(jsGet(emitter,'on'))==='function')jsCallMethod(emitter,'once',[name,resolver])
+   else if(jsTypeof(jsGet(emitter,'addEventListener'))==='function')jsFault('t2p: events.once on an EventTarget needs its kResistStopPropagation listener protocol')
+   else jsThrow(jsNodeError(jsTypeErrorClass(),'ERR_INVALID_ARG_TYPE','The "emitter" argument must be an instance of EventEmitter. Received '+jsNodeReceived(emitter)))
+   if(!jsStrictEqual(name,jsString('error'))&&jsTypeof(jsGet(emitter,'once'))==='function')jsCallMethod(emitter,'once',[jsString('error'),errorListener])
+  }catch(error){jsCall(inner.reject,jsUndefined(),[error as JsValue])}
+  jsCall(outer.resolve,jsUndefined(),[inner.promise])
+ }catch(error){jsCall(outer.reject,jsUndefined(),[error as JsValue])}
+ return outer.promise
+}
 function install(owner:JsNode24Emitter,name:string,call:(self:JsValue,args:JsValue[])=>JsValue):void {jsDefine(owner.prototype,name,jsEmitterCallable('EventEmitter.prototype.'+name,call))}
 export function jsNode24Emitter():JsNode24Emitter {
  const owner:JsNode24Emitter={value:jsUndefined(),prototype:jsUndefined(),shape:symbol('shapeMode'),capture:symbol('kCapture'),emitting:symbol('events.emitting'),errorMonitor:symbol('events.errorMonitor'),rejection:jsEmitterInvoke(jsSymbolGlobal(),'for',():JsValue[]=>[jsString('nodejs.rejection')],'Symbol.for'),max:jsNumber(10),slice:jsGet(jsGet(jsArrayGlobal(),'prototype'),'slice'),ownKeys:jsGet(jsReflectGlobal(),'ownKeys'),getPrototype:jsGet(jsObjectGlobal(),'getPrototypeOf')}
@@ -171,6 +209,7 @@ export function jsNode24Emitter():JsNode24Emitter {
  install(owner,'listenerCount',(self:JsValue,args:JsValue[]):JsValue=>listenerCount(self,jsArg(args,0),jsArg(args,1)))
  install(owner,'eventNames',(self:JsValue,args:JsValue[]):JsValue=>{if(jsStrictEqual(jsGet(self,'_eventsCount'),jsNumber(0)))return jsArrayNew([]);const events=jsGet(self,'_events'),values:JsValue[]=[];each(jsCall(owner.ownKeys,jsUndefined(),[events]),(key:JsValue):void=>{if(jsGetKey(events,key).kind!=='undefined')values.push(key)});return jsArrayNew(values)})
  jsDefine(owner.value,'EventEmitter',owner.value);jsDefine(owner.value,'usingDomains',jsBoolean(false));jsDefine(owner.value,'captureRejectionSymbol',owner.rejection);jsDefine(owner.value,'errorMonitor',owner.errorMonitor)
+ jsDefine(owner.value,'once',jsSourceAsyncFunction('once',2,nodeEventsOnceText,(self:JsValue,args:JsValue[]):JsValue=>staticOnce(args)))
  jsDefine(owner.value,'init',jsEmitterCallable('EventEmitter.init',(self:JsValue,args:JsValue[]):JsValue=>init(owner,self,jsArg(args,0))))
  const defaultGet=jsEmitterCallable('EventEmitter.defaultMaxListeners.get',(self:JsValue,args:JsValue[]):JsValue=>owner.max),defaultSet=jsEmitterCallable('EventEmitter.defaultMaxListeners.set',(self:JsValue,args:JsValue[]):JsValue=>{const value=jsArg(args,0);limit('defaultMaxListeners',value);owner.max=value;return jsUndefined()})
  jsEmitterInvoke(jsObjectGlobal(),'defineProperty',():JsValue[]=>[owner.value,jsString('defaultMaxListeners'),property(['get','set','enumerable'],[defaultGet,defaultSet,jsBoolean(true)])],'Object.defineProperty')

@@ -9,9 +9,16 @@
 // likewise for getOSType). The native _getHomeDirectory is libuv's uv_os_homedir:
 // HOME from the process environment when it is set, even empty, otherwise the
 // passwd entry's directory, which keeps a named boundary here.
-import {type JsValue,jsUndefined,jsString,jsFault,jsSourceCallable,defineData,defineDataKey,jsWellKnownSymbol} from './core.ts'
+//   tmpdir: function tmpdir() returning getTempDir() || '/tmp' off Windows, where
+//     internalBinding('credentials').getTempDir reads TMPDIR, TMP and TEMP (the
+//     first non-empty value, through process.env writes) and drops one trailing
+//     '/' from a value longer than one unit; tmpdir[SymbolToPrimitive] = () => tmpdir().
+import {type JsValue,jsUndefined,jsString,jsNumber,jsNull,jsFault,jsSourceCallable,defineData,defineDataKey,jsWellKnownSymbol,newObject,jsObjectValue,jsFreezeIntrinsic} from './core.ts'
 import {hostProcessEnvironment,hostProcessPlatform} from './host_process.ts'
-import {nodeOsHomedirText,nodeOsHomedirCheckText,nodeOsHomedirPrimitiveText,nodeOsTypeText,nodeOsTypePrimitiveText} from './node_os_metadata.ts'
+import {nodeOsHomedirText,nodeOsHomedirCheckText,nodeOsHomedirPrimitiveText,nodeOsTypeText,nodeOsTypePrimitiveText,nodeOsTmpdirText,nodeOsTmpdirPrimitiveText,
+ type NodeOsConstantRow,nodeOsConstantsPlatform,nodeOsUdpReuseAddr,nodeOsConstantsDlopen,nodeOsConstantsErrno,nodeOsConstantsSignals,nodeOsConstantsPriority} from './node_os_metadata.ts'
+declare function utf16UnitsIntrinsic(value:string):number[]
+declare function utf16StringIntrinsic(units:number[],low:number,high:number):string
 
 function homedir():JsValue {
  // uv_os_homedir reads the environment the process sees, including process.env writes.
@@ -25,7 +32,22 @@ function osType():JsValue {
  if(platform==='linux')return jsString('Linux')
  return jsFault('t2p: os.type needs the executing platform\'s uname sysname')
 }
+function tmpdir():JsValue {
+ // Windows reads TEMP, TMP and SystemRoot/windir case-insensitively; keep it named.
+ if(hostProcessPlatform()==='windows')return jsFault('t2p: os.tmpdir on Windows needs case-insensitive TEMP, TMP and SystemRoot lookup')
+ const names=['TMPDIR','TMP','TEMP']
+ for(let i=0;i<names.length;i++){
+  const value=hostProcessEnvironment(names[i])
+  if(value.present&&value.value!==''){
+   const units=utf16UnitsIntrinsic(value.value)
+   if(units.length>1&&units[units.length-1]===47)return jsString(utf16StringIntrinsic(units,0,units.length-1))
+   return jsString(value.value)
+  }
+ }
+ return jsString('/tmp')
+}
 let homedirValue:JsValue=jsUndefined()
+let tmpdirValue:JsValue=jsUndefined()
 let typeValue:JsValue=jsUndefined()
 function homedirBinding():JsValue {
  if(homedirValue.kind==='undefined'){
@@ -49,8 +71,44 @@ function typeBinding():JsValue {
  }
  return typeValue
 }
+// os.constants: a null-prototype object with read-only UV_UDP_REUSEADDR, then
+// writable, configurable null-prototype tables of read-only numbers (signals
+// frozen). The values are the captured platform's; others keep a boundary.
+let constantsValue:JsValue=jsUndefined()
+function constantTable(rows:NodeOsConstantRow[],frozen:boolean):JsValue {
+ const table=newObject(jsNull(),{kind:'ordinary'})
+ for(let i=0;i<rows.length;i++)defineData(table,rows[i].name,jsNumber(rows[i].value),true,false,false)
+ const value=jsObjectValue(table)
+ if(frozen)jsFreezeIntrinsic(value)
+ return value
+}
+function constantsBinding():JsValue {
+ if(constantsValue.kind==='undefined'){
+  const platform=hostProcessPlatform()
+  if(platform!=='macos'||nodeOsConstantsPlatform!=='darwin')return jsFault('t2p: os.constants needs the '+platform+' native constant tables')
+  const constants=newObject(jsNull(),{kind:'ordinary'})
+  defineData(constants,'UV_UDP_REUSEADDR',jsNumber(nodeOsUdpReuseAddr),true,false,false)
+  defineData(constants,'dlopen',constantTable(nodeOsConstantsDlopen,false),true,true,true)
+  defineData(constants,'errno',constantTable(nodeOsConstantsErrno,false),true,true,true)
+  defineData(constants,'signals',constantTable(nodeOsConstantsSignals,true),true,true,true)
+  defineData(constants,'priority',constantTable(nodeOsConstantsPriority,false),true,true,true)
+  constantsValue=jsObjectValue(constants)
+ }
+ return constantsValue
+}
+function tmpdirBinding():JsValue {
+ if(tmpdirValue.kind==='undefined'){
+  const value=jsSourceCallable('tmpdir',0,nodeOsTmpdirText,true,true,(callee:JsValue,newTarget:JsValue,self:JsValue,args:JsValue[]):JsValue=>tmpdir())
+  const primitive=jsSourceCallable('',0,nodeOsTmpdirPrimitiveText,false,true,(callee:JsValue,newTarget:JsValue,self:JsValue,args:JsValue[]):JsValue=>tmpdir())
+  if(value.kind==='object')defineDataKey(value.value,jsWellKnownSymbol('toPrimitive'),primitive,true,true,true)
+  tmpdirValue=value
+ }
+ return tmpdirValue
+}
 export function jsElectronNodeOsBinding(name:string):JsValue {
  if(name==='homedir')return homedirBinding()
+ if(name==='tmpdir')return tmpdirBinding()
+ if(name==='constants')return constantsBinding()
  if(name==='type')return typeBinding()
  return jsFault('t2p: node:os.'+name+' is not translated yet')
 }

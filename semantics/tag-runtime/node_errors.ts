@@ -91,9 +91,12 @@ export function jsNodeReceived(value: JsValue): string {
   return ''
 }
 
-/** internal/errors addNumericalSeparator, applied to the rendered text of an
- * integer beyond 2**32. Exponent forms are grouped the same way natively. */
+/** ERR_OUT_OF_RANGE's received value: internal/errors addNumericalSeparator,
+ * applied to the rendered text of an integer beyond 2**32, else inspect's
+ * number text (which keeps the sign of -0). Exponent forms are grouped the
+ * same way natively. */
 export function jsNodeRangeReceived(value: number): string {
+  if (value === 0 && 1 / value < 0) return '-0'
   const text = jsToString({ kind: 'number', value })
   if (value % 1 !== 0 || (value <= 4294967296 && value >= -4294967296)) return text
   const units = utf16UnitsIntrinsic(text)

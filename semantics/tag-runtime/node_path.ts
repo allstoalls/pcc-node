@@ -57,7 +57,53 @@ function relative(fromText:string,toText:string):string {
  }
  return out+utf16StringIntrinsic(to,toStart+lastCommonSep,to.length)
 }
+/** Node's posix.parse(path) on a validated string: { root, dir, base, ext,
+ * name } in literal order, scanning the last component from the right. */
+function parse(path:string):JsValue {
+ const u=utf16UnitsIntrinsic(path)
+ let root='',dir='',base='',ext='',name=''
+ if(u.length>0){
+  const isAbsolute=u[0]===47
+  let start=0
+  if(isAbsolute){root='/';start=1}
+  let startDot=-1,startPart=0,end=-1,matchedSlash=true,preDotState=0
+  for(let i=u.length-1;i>=start;--i){
+   const code=u[i]
+   if(code===47){
+    if(!matchedSlash){startPart=i+1;break}
+    continue
+   }
+   if(end===-1){matchedSlash=false;end=i+1}
+   if(code===46){
+    if(startDot===-1)startDot=i
+    else if(preDotState!==1)preDotState=1
+   }else if(startDot!==-1)preDotState=-1
+  }
+  if(end!==-1){
+   const first=startPart===0&&isAbsolute?1:startPart
+   if(startDot===-1||preDotState===0||(preDotState===1&&startDot===end-1&&startDot===startPart+1)){
+    base=utf16StringIntrinsic(u,first,end);name=base
+   }else{
+    name=utf16StringIntrinsic(u,first,startDot)
+    base=utf16StringIntrinsic(u,first,end)
+    ext=utf16StringIntrinsic(u,startDot,end)
+   }
+  }
+  if(startPart>0)dir=utf16StringIntrinsic(u,0,startPart-1)
+  else if(isAbsolute)dir='/'
+ }
+ const result=jsObjectNew()
+ if(result.kind!=='object')return jsFault('t2p: missing Node path.parse result object')
+ defineData(result.value,'root',jsString(root),true,true,true)
+ defineData(result.value,'dir',jsString(dir),true,true,true)
+ defineData(result.value,'base',jsString(base),true,true,true)
+ defineData(result.value,'ext',jsString(ext),true,true,true)
+ defineData(result.value,'name',jsString(name),true,true,true)
+ return result
+}
 export function jsNodePathCall(name:string,args:JsValue[]):JsValue {
+ // posix.toNamespacedPath is a non-op that returns its argument unvalidated.
+ if(name==='toNamespacedPath')return jsArg(args,0)
  if(name==='join'){
   const parts:string[]=[]
   for(let i=0;i<args.length;i++)parts.push(pathString(args[i],'path'))
@@ -83,6 +129,7 @@ export function jsNodePathCall(name:string,args:JsValue[]):JsValue {
  if(name==='dirname')return jsString(posixDirname(path))
  if(name==='extname')return jsString(posixExtname(path))
  if(name==='isAbsolute')return jsBoolean(posixIsAbsolute(path))
+ if(name==='parse')return parse(path)
  return jsFault('t2p: Node POSIX path operation needs its source runtime: '+name)
 }
 export function jsNodePathBinding(name:string,explicitPosix:boolean):JsValue {
@@ -105,7 +152,7 @@ export function jsNodePathBinding(name:string,explicitPosix:boolean):JsValue {
 // default, sorted by the namespace; values read the source bindings. Exports
 // without an admitted source runtime refuse when read.
 const pathModuleKeys:string[]=['resolve','normalize','isAbsolute','join','relative','toNamespacedPath','dirname','basename','extname','format','parse','matchesGlob','sep','delimiter','win32','posix','_makeLong','default']
-const admittedKeys:string[]=['resolve','normalize','isAbsolute','join','relative','dirname','basename','extname','sep','delimiter']
+const admittedKeys:string[]=['resolve','normalize','isAbsolute','join','relative','toNamespacedPath','dirname','basename','extname','parse','sep','delimiter']
 interface PathNamespace {posix:boolean;value:JsValue}
 const pathNamespaces:PathNamespace[]=[]
 function admitted(name:string):boolean {for(let i=0;i<admittedKeys.length;i++)if(admittedKeys[i]===name)return true;return false}

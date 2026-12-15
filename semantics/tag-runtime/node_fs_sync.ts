@@ -14,7 +14,7 @@ import {inspectPrimitive} from './console.ts'
 import {type PromiseCapability} from './promise.ts'
 import {jsNodeFilesystemSubmit,jsNodeFilesystemSubmitJob} from './node_filesystem_tasks.ts'
 import {type HostFilesystemRequest,hostFilesystemOpenExclusiveSync,hostFilesystemCloseSync,hostFilesystemLinkTypeSync,hostFilesystemUnlinkSync,hostFilesystemRemoveDirectorySync,hostFilesystemRemoveTree,hostFilesystemOpenSync,hostFilesystemSync,hostFilesystemWriteRangeSync,hostFilesystemAccessSync,hostFilesystemReadSync,hostFilesystemReadLink,hostFilesystemIdentity,hostFilesystemSymlinkSync,hostFilesystemSymlink,hostFilesystemReadLinkStart,hostFilesystemReadComplete,type HostFilesystemReply} from './host_filesystem.ts'
-import {nodeFilesystemPath,nodeFilesystemNamedPath,nodeFilesystemErrorFrom,nodeFilesystemHasAsar,nodeFilesystemDestinationError,nodeFilesystemAsyncFunction,nodeFilesystemStart} from './node_filesystem_common.ts'
+import {nodeFilesystemPath,nodeFilesystemNamedPath,nodeFilesystemErrorFrom,nodeFilesystemHasAsar,nodeFilesystemDestinationError,nodeFilesystemAsyncFunction,nodeFilesystemStart,nodeFilesystemError} from './node_filesystem_common.ts'
 import {hostProcessPlatform} from './host_process.ts'
 import {nodeRenameErrors} from './node_rename_metadata.ts'
 import {type RmOptions,nodeRmOptions} from './node_rm.ts'
@@ -26,6 +26,8 @@ import {nodeFilesystemMode,inspected,outOfRange,integral,exclusiveFlags,encoding
 import {jsNodeLstatBinding,jsElectronNodeStatsExport,nodeStatsFromIdentity} from './node_fs_stats.ts'
 import {jsElectronNodeStatCallbackBinding} from './node_stat.ts'
 import {electronNodeStatsExportText} from './node_stat_metadata.ts'
+import {jsElectronNodeFilesystemBinding,nodeFilesystemAccessMode} from './node_filesystem.ts'
+import {electronNodeAccessSyncText} from './node24_export_metadata.ts'
 import {jsNodeRealpathBinding,jsBackendRealpathBinding} from './node_realpath.ts'
 import {nodeMkdirSyncCall} from './node_mkdir_sync.ts'
 import {utf8Encode,utf8Decoder,utf8Decode} from './utf8.ts'
@@ -305,6 +307,19 @@ export function jsElectronNodeSymlinkPromises():JsValue {
  }
  return profileSymlinkPromises
 }
+// Electron's ASAR accessSync wrapper function(e,r): outside an archive it is
+// Node 24's accessSync, binding.access(getValidatedPath(path), mode), whose
+// native layer checks mode after the path and throws the uv exception.
+let backendAccessValue:JsValue=jsUndefined()
+function electronNodeAccessSync(args:JsValue[]):JsValue {
+ outsideArchive(jsArg(args,0),'accessSync')
+ const path=nodeFilesystemPath(jsArg(args,0))
+ const mode=nodeFilesystemAccessMode(jsArg(args,1))
+ start()
+ const reply=hostFilesystemAccessSync(path,mode)
+ if(reply.code!=='')return jsThrow(nodeFilesystemError(reply.code,path,'access',true))
+ return jsUndefined()
+}
 export function jsElectronNodeFsSyncBinding(name:string):JsValue {
  if(name==='default')return electronNodeFsDefault()
  if(name==='readdirSync')return jsNodeReaddirSyncBinding()
@@ -331,6 +346,14 @@ export function jsElectronNodeFsSyncBinding(name:string):JsValue {
  if(name==='stat')return jsElectronNodeStatCallbackBinding()
  if(name==='watch'||name==='watchFile'||name==='unwatchFile')return jsElectronNodeWatchBinding(name)
  if(name==='Stats')return jsElectronNodeStatsExport(electronNodeStatsExportText)
+ // fs.constants is fs/promises.constants: one shared Node 24.21 object.
+ if(name==='constants')return jsElectronNodeFilesystemBinding('constants')
+ // The same ASAR openSync wrapper and Node closeSync as the Electron main.
+ if(name==='openSync'||name==='closeSync')return jsElectronFsSyncBinding(name)
+ if(name==='accessSync'){
+  if(backendAccessValue.kind==='undefined')backendAccessValue=jsSourceCallable('',2,electronNodeAccessSyncText,true,true,(c:JsValue,t:JsValue,self:JsValue,args:JsValue[]):JsValue=>electronNodeAccessSync(args))
+  return backendAccessValue
+ }
  return jsFault('t2p: Electron run-as-Node node:fs.'+name+' is not translated yet')
 }
 export function jsElectronFsSyncBinding(name:string):JsValue {

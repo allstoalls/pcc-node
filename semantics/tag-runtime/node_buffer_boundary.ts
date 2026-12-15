@@ -8,6 +8,7 @@ import {encodingName} from './node_fs_options.ts'
 import {utf8Encode,utf8Decode,utf8Decoder} from './utf8.ts'
 import {jsNodeUint8Array,jsNodeOwnedByteChunk,jsNodeChunkBytes} from './node_web_crypto.ts'
 import {bufferConstructorText,bufferFromText,bufferByteLengthText,bufferToStringText,bufferIsBufferText,bufferUnsupportedKeys} from './node_buffer_metadata.ts'
+import {nodeBufferMaxLength,nodeBufferMaxStringLength} from './node24_export_metadata.ts'
 declare function utf16UnitsIntrinsic(text:string):number[]
 
 let bufferModule:JsValue=jsUndefined()
@@ -63,6 +64,19 @@ export function jsNodeFileBuffer(bytes:number[]):JsValue {
  return value
 }
 
+// buffer.constants: one ordinary object holding Electron's V8 limits as
+// read-only, enumerable, nonconfigurable numbers.
+let constantsValue:JsValue=jsUndefined()
+export function jsElectronNodeBufferConstants():JsValue {
+ if(constantsValue.kind==='undefined'){
+  const value=jsObjectNew()
+  if(value.kind!=='object')return jsFault('t2p: missing node:buffer constants object')
+  defineData(value.value,'MAX_LENGTH',jsNumber(nodeBufferMaxLength),true,false,false)
+  defineData(value.value,'MAX_STRING_LENGTH',jsNumber(nodeBufferMaxStringLength),true,false,false)
+  constantsValue=value
+ }
+ return constantsValue
+}
 export function jsElectronNodeBuffer():JsValue {
  if(constructor.kind==='undefined'){
   constructor=boundary('Buffer',3,bufferConstructorText,'t2p: node:buffer Buffer needs its source binary protocol')
