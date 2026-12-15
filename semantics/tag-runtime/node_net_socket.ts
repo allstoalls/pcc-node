@@ -55,7 +55,7 @@ const noWritable:WState=writableState(false,false,false)
 // A Pipe handle (PipeWrap) whose bytes the child owner delivers.
 interface PipeState {socket:JsValue;reading:boolean;closed:boolean;bytesRead:number;source:JsNodeTaskSource;stdout:boolean}
 const pipes=weakMapNewIntrinsic<JsObject,PipeState>()
-const closedSource:JsNodeTaskSource={jobs:[],cursor:0,scheduled:false,receiving:false,referenced:false,open:false,owner:{kind:'undefined'},retire:():void=>{},provider:{kind:'jobs'}}
+const closedSource:JsNodeTaskSource={jobs:[],cursor:0,scheduled:false,receiving:false,referenced:false,open:false,owner:{kind:'undefined'},retire:():void=>{},provider:{kind:'jobs'},frame:{kind:'undefined'}}
 const noPipe:PipeState={socket:{kind:'undefined'},reading:false,closed:true,bytesRead:0,source:closedSource,stdout:false}
 // lib/net.js's module symbols, in the order a Socket's constructor assigns them.
 interface NetSymbols {asyncId:JsValue;kHandle:JsValue;lastWriteQueueSize:JsValue;timeout:JsValue;kBuffer:JsValue;kBufferCb:JsValue;kBufferGen:JsValue
@@ -571,7 +571,7 @@ function newSocket(source:JsNodeTaskSource,stdout:boolean,readable:boolean):JsVa
  return self
 }
 const stdoutStreams:JsValue[]=[]
-const noSource:JsNodeTaskSource={jobs:[],cursor:0,scheduled:false,receiving:false,referenced:false,open:false,owner:{kind:'undefined'},retire:():void=>{},provider:{kind:'jobs'}}
+const noSource:JsNodeTaskSource={jobs:[],cursor:0,scheduled:false,receiving:false,referenced:false,open:false,owner:{kind:'undefined'},retire:():void=>{},provider:{kind:'jobs'},frame:{kind:'undefined'}}
 /** process.stdout's getStdout: createWritableStdioStream(1) for a pipe fd 1,
  * then destroySoon and the dummyDestroy that never closes the descriptor. */
 export function jsNodeProcessStdout():JsValue {
