@@ -1,7 +1,9 @@
 'use t2 static'
 // Node22 timer lists on the caller thread. One list per truncated duration,
-// served in expiry then creation order against a loop time that the session
-// refreshes once per iteration, as libuv does. Public Timeout objects
+// served in expiry then creation order. getLibuvNow() refreshes the loop time
+// (Environment::GetNowUint64 calls uv_update_time), so a timer counts from its
+// own insertion; processTimers(now) serves one batch against the time it was
+// given. Public Timeout objects
 // (node_global_timers.ts) schedule, unlink and count their own items here;
 // Immediate queues are a separate source protocol.
 import { type JsJob, jsFault } from './core.ts'
@@ -20,7 +22,6 @@ let queue: TimerList[] = []
 let nextListId = 0
 let referencedCount = 0
 let loopNow = 0
-let updated = false
 let retired = false
 function emptyTimer(): void {}
 
@@ -30,7 +31,6 @@ export function jsNodeTimersUpdate(): void {
   const stamp = hostWakeTime()
   const rest = stamp.high * 967296 + stamp.low
   loopNow = stamp.high * 4294 + (rest - rest % 1000000) / 1000000
-  updated = true
 }
 
 function place(list: TimerList): void {
@@ -57,12 +57,10 @@ function drop(list: TimerList): void {
 
 /** new Timeout(callback, after, ...) followed by insert(): the coalesced delay
  * is 1 outside [1, 2**31-1], and the list key is its truncation. The start is
- * the cached loop time, not a fresh clock read. */
+ * getLibuvNow(), a refreshed loop time. */
 export function jsNodeTimerInsert(after: number, referenced: boolean, callback: JsJob): void {
   if (retired) { jsFault('t2p: the Node timer source has retired'); return }
-  // The loop time is first cached when the program starts using timers, not
-  // at artifact start: target start-up cost must not shorten the first delay.
-  if (!updated) jsNodeTimersUpdate()
+  jsNodeTimersUpdate()
   let duration = after
   if (!(duration >= 1 && duration <= 2147483647)) {
     if (duration > 2147483647) { jsFault('t2p: TimeoutOverflowWarning requires the original process warning protocol'); return }
@@ -84,9 +82,9 @@ function enlist(item: TimerItem): void {
   place(list)
 }
 
-/** getLibuvNow(): the cached loop time in whole milliseconds. */
+/** getLibuvNow(): uv_update_time, then the loop time in whole milliseconds. */
 export function jsNodeTimerNow(): number {
-  if (!updated) jsNodeTimersUpdate()
+  jsNodeTimersUpdate()
   return loopNow
 }
 
@@ -119,15 +117,15 @@ export function jsNodeTimerUnlink(item: JsNodeTimerItem, deleteEmptyList: boolea
 /** incRefCount/decRefCount for Timeout objects. */
 export function jsNodeTimerCount(delta: number): void { referencedCount += delta }
 
-// listOnTimeout: serve due timers in insertion order. A timer that is not due
-// re-arms the whole list behind every list created before this moment.
-function serve(list: TimerList): boolean {
+// listOnTimeout(list, now): serve due timers in insertion order. A timer that
+// is not due re-arms the whole list behind every list created before this moment.
+function serve(list: TimerList, now: number): boolean {
   let ran = false
   while (list.cursor < list.items.length) {
     const timer = list.items[list.cursor]
-    if (loopNow - timer.start < list.msecs) {
+    if (now - timer.start < list.msecs) {
       const due = timer.start + list.msecs
-      list.expiry = due > loopNow + 1 ? due : loopNow + 1
+      list.expiry = due > now + 1 ? due : now + 1
       list.id = nextListId
       nextListId++
       const rest: TimerItem[] = []
@@ -158,12 +156,14 @@ function serve(list: TimerList): boolean {
  * caller runs the final checkpoint, as the native callback scope does. */
 export function jsNodeTimersRun(): boolean {
   if (retired) return false
+  // Timer callbacks can refresh the loop time; this batch keeps its own now.
+  const now = loopNow
   let ran = false
   let served = false
-  while (queue.length !== 0 && queue[0].expiry <= loopNow) {
+  while (queue.length !== 0 && queue[0].expiry <= now) {
     if (served) jsNodeCheckpoint(false)
     else served = true
-    if (serve(queue[0])) ran = true
+    if (serve(queue[0], now)) ran = true
   }
   return ran
 }
