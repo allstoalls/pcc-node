@@ -1,10 +1,11 @@
 'use t2 static'
-// Synchronous AsyncResource callbacks for Node with user hooks and ALS outside
-// the admitted surface. The async-ID allocator belongs to the Node scheduler.
-import {type JsValue, jsUndefined, jsArg, jsObjectNew, jsObjectPrototype,
+// Synchronous AsyncResource callbacks for Node with user hooks outside the
+// admitted surface. The async-ID allocator belongs to the Node scheduler; the
+// context_frame slot holds AsyncContextFrame.current() at construction.
+import {type JsValue, type JsObject, jsUndefined, jsArg, jsObjectNew, jsObjectPrototype,
   jsSymbolDescribed, jsSameValue, jsSourceCallable, jsSourceHostFunction,
   jsThrow, jsThrowTypeError, jsTypeErrorClass, jsFault, defineData, jsArrayNew,
-  reflectApply} from './core.ts'
+  reflectApply, jsContinuationData, jsExchangeContinuationData, jsSetContinuationData} from './core.ts'
 import {jsNodeNativeError, jsNodeReceived} from './node_errors.ts'
 import {type AsyncResourceMethod, asyncResourceMethods, asyncResourceBind, asyncResourceClassText,
   executionResourceText, asyncResourceSlotNames} from './node_async_resource_metadata.ts'
@@ -14,6 +15,11 @@ for (let i = 0; i < asyncResourceSlotNames.length; i++) slots.push(jsSymbolDescr
 const slotBoundary = 'AsyncResource native async context'
 let currentResource: JsValue = jsUndefined()
 let resourceClass: JsValue = jsUndefined()
+declare function weakMapNewIntrinsic<K extends object,V>():WeakMap<K,V>
+declare function weakMapSetIntrinsic<K extends object,V>(map:WeakMap<K,V>,key:K,value:V):void
+declare function weakMapHasIntrinsic<K extends object,V>(map:WeakMap<K,V>,key:K):boolean
+declare function weakMapGetIntrinsic<K extends object,V>(map:WeakMap<K,V>,key:K,fallback:V):V
+const frames = weakMapNewIntrinsic<JsObject,JsValue>()
 
 function constructResource(self: JsValue, args: JsValue[]): JsValue {
   const type = jsArg(args, 0)
@@ -37,6 +43,7 @@ function constructResource(self: JsValue, args: JsValue[]): JsValue {
     self.value.props.push({key:slots[i], value:jsUndefined(), getter:jsUndefined(), setter:jsUndefined(),
       accessor:false, writable:true, enumerable:true, configurable:true, unimplemented:slotBoundary})
   }
+  weakMapSetIntrinsic(frames, self.value, jsContinuationData())
   return self
 }
 
@@ -49,13 +56,15 @@ function runInScope(self: JsValue, args: JsValue[]): JsValue {
         for (let i = 0; i < slots.length; i++) if (jsSameValue(slots[i], p.key)) original++
     }
   }
-  if (original !== slots.length) return jsFault('t2p: AsyncResource borrowed or replaced slots need native async context')
+  if (original !== slots.length || self.kind !== 'object' || !weakMapHasIntrinsic(frames, self.value))
+    return jsFault('t2p: AsyncResource borrowed or replaced slots need native async context')
   const tail: JsValue[] = []
   for (let i = 2; i < args.length; i++) tail.push(args[i])
   const prior = currentResource
   currentResource = self
+  const priorFrame = jsExchangeContinuationData(weakMapGetIntrinsic(frames, self.value, jsUndefined()))
   try { return reflectApply(jsUndefined(), [jsArg(args, 0), jsArg(args, 1), jsArrayNew(tail)]) }
-  finally { currentResource = prior }
+  finally { jsSetContinuationData(priorFrame); currentResource = prior }
 }
 
 function method(row: AsyncResourceMethod, onPrototype: boolean): JsValue {

@@ -2,7 +2,7 @@
 // Source callbacks are retained here, never inside a native worker request.
 import { type HostFilesystemRequest, type HostFilesystemReply, hostFilesystemConfigure, hostFilesystemNext, hostFilesystemComplete } from './host_filesystem.ts'
 import { hostProcessEnvironment, hostProcessFinishIo } from './host_process.ts'
-import { jsFault, jsCurrentExecutionScope, jsUndefined } from './core.ts'
+import { jsFault, jsCurrentExecutionScope, jsUndefined, jsContinuationJob } from './core.ts'
 import { jsNodeCheckpoint } from './node_ticks.ts'
 interface Pending { readonly request:HostFilesystemRequest; readonly done:()=>void }
 let pending:Pending[]=[]
@@ -18,7 +18,10 @@ export function jsNodeFilesystemConfigure():void {
 export function jsNodeFilesystemSubmitJob(request:HostFilesystemRequest,done:()=>void):void {
   if(retired)jsFault('t2p: filesystem session has retired')
   const scope=jsCurrentExecutionScope()
-  pending.push({request,done:():void=>{scope.invoke(()=>{done();return jsUndefined()})}})
+  // The request wrap records AsyncContextFrame.current(); its MakeCallback
+  // runs the completion in that frame.
+  const job=jsContinuationJob(done)
+  pending.push({request,done:():void=>{scope.invoke(()=>{job();return jsUndefined()})}})
 }
 export function jsNodeFilesystemSubmit(request:HostFilesystemRequest,done:(reply:HostFilesystemReply)=>void):void {
   jsNodeFilesystemSubmitJob(request,():void=>{

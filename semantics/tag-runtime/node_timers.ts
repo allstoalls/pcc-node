@@ -6,7 +6,7 @@
 // given. Public Timeout objects
 // (node_global_timers.ts) schedule, unlink and count their own items here;
 // Immediate queues are a separate source protocol.
-import { type JsJob, jsFault } from './core.ts'
+import { type JsJob, jsFault, jsContinuationJob } from './core.ts'
 import { jsNodeCheckpoint } from './node_ticks.ts'
 import { type HostWakeStamp, hostWakeTime } from './host_wake.ts'
 
@@ -68,7 +68,8 @@ export function jsNodeTimerInsert(after: number, referenced: boolean, callback: 
   }
   const msecs = duration - duration % 1
   if (referenced) referencedCount++
-  enlist({ start: loopNow, callback, referenced, counted: true, msecs, enrolled: true })
+  // The Timeout constructor records AsyncContextFrame.current() for its callback.
+  enlist({ start: loopNow, callback: jsContinuationJob(callback), referenced, counted: true, msecs, enrolled: true })
 }
 
 /** insert(item, msecs, start): append to the list of its duration, creating

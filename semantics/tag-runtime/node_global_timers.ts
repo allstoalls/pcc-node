@@ -11,7 +11,7 @@
 // boundaries.
 import {type JsValue,type JsObject,jsUndefined,jsNull,jsString,jsNumber,jsFault,jsThrow,jsGet,jsTypeof,jsToNumber,
  jsSourceCallable,newObject,objectPrototype,defineAccessor,jsPartialHostObject,jsObjectValue,defineData,defineDataKey,defineAccessorKey,jsCallSource,jsWellKnownSymbol,
- jsRegisteredSymbol,jsTypeErrorClass,jsArg} from './core.ts'
+ jsRegisteredSymbol,jsTypeErrorClass,jsArg,jsContinuationData,jsSetContinuationData,jsExchangeContinuationData} from './core.ts'
 import {jsNodeError,jsNodeReceived} from './node_errors.ts'
 import {type JsNodeTimerItem,jsNodeTimerNow,jsNodeTimerSchedule,jsNodeTimerUnlink,jsNodeTimerCount} from './node_timers.ts'
 import {jsInstallNodeSession} from './node_session.ts'
@@ -26,6 +26,8 @@ const TIMEOUT_MAX=2147483647
 // cleared), _timerArgs, _repeat (0 for none), _destroyed and [kRefed].
 interface TimeoutState {
  after:number;callback:JsValue;cleared:boolean;args:JsValue[];hasArgs:boolean;repeat:number;destroyed:boolean;refed:boolean;item:JsNodeTimerItem[];object:JsValue
+ // this[async_context_frame], captured by the Timeout constructor.
+ frame:JsValue
 }
 const timeouts=weakMapNewIntrinsic<JsObject,TimeoutState>()
 interface TimersRealm {timeout:JsValue;prototype:JsValue;setTimeout:JsValue;clearTimeout:JsValue;setInterval:JsValue;clearInterval:JsValue}
@@ -36,7 +38,7 @@ function stateOf(value:JsValue):TimeoutState[] {
  if(value.kind==='object'&&weakMapHasIntrinsic(timeouts,value.value))return [weakMapGetIntrinsic(timeouts,value.value,dummy())]
  return []
 }
-function dummy():TimeoutState {return {after:1,callback:jsUndefined(),cleared:true,args:[],hasArgs:false,repeat:0,destroyed:true,refed:false,item:[],object:jsUndefined()}}
+function dummy():TimeoutState {return {after:1,callback:jsUndefined(),cleared:true,args:[],hasArgs:false,repeat:0,destroyed:true,refed:false,item:[],object:jsUndefined(),frame:jsUndefined()}}
 
 /** validateFunction(callback, 'callback'). */
 function validateCallback(callback:JsValue):void {
@@ -71,6 +73,7 @@ function fire(state:TimeoutState):void {
   return
  }
  const start=state.repeat!==0?jsNodeTimerNow():0
+ const prior=jsExchangeContinuationData(state.frame)
  try{jsCallSource(state.callback,state.object,state.hasArgs?state.args:[],'_onTimeout',true)}
  finally{
   if(state.repeat!==0&&state.after!==-1){state.after=state.repeat;insert(state,start)}
@@ -78,6 +81,7 @@ function fire(state:TimeoutState):void {
    state.destroyed=true
    if(state.refed)jsNodeTimerCount(-1)
   }
+  jsSetContinuationData(prior)
  }
 }
 
@@ -95,7 +99,7 @@ function create(r:TimersRealm,callback:JsValue,after:JsValue,args:JsValue[],repe
  jsInstallNodeSession()
  const delay=coalesce(after)
  const object=jsPartialHostObject(r.prototype,'Timeout',blocked)
- const state:TimeoutState={after:delay,callback,cleared:false,args,hasArgs:args.length>0,repeat:repeat?delay:0,destroyed:false,refed:true,item:[],object}
+ const state:TimeoutState={after:delay,callback,cleared:false,args,hasArgs:args.length>0,repeat:repeat?delay:0,destroyed:false,refed:true,item:[],object,frame:jsContinuationData()}
  if(object.kind==='object')weakMapSetIntrinsic(timeouts,object.value,state)
  // incRefCount in the constructor, then insert at the cached loop time.
  jsNodeTimerCount(1)

@@ -1,13 +1,15 @@
 'use t2 static'
 // Caller-thread Node checkpoints. Public process.nextTick, async_hooks and
 // standalone entry-mode selection remain the source host adapter's job.
-import { type JsJob, jsDrainJobs, jsCheckpointJobs, jsJobsAreRunning, jsJobsPending } from './core.ts'
+import { type JsJob, jsDrainJobs, jsCheckpointJobs, jsJobsAreRunning, jsJobsPending, jsContinuationJob } from './core.ts'
 let ticks: JsJob[] = []
 let cursor = 0
 let running = false
 function emptyTick(): void {}
 
-export function jsNodeNextTick(job: JsJob): void { ticks.push(job) }
+/** nextTick records AsyncContextFrame.current(); processTicks exchanges it
+ * around the callback and restores the prior frame. */
+export function jsNodeNextTick(job: JsJob): void { ticks.push(jsContinuationJob(job)) }
 export function jsNodeTicksPending(): boolean { return cursor < ticks.length }
 export function jsNodeTicksRetire(): void { ticks = []; cursor = 0 }
 

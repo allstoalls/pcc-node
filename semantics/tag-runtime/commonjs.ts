@@ -1,6 +1,7 @@
 'use t2 static'
 import {jsNodeStream} from './node_readable.ts'
 import {jsNodeAsyncResourceClass, jsNodeCurrentResourceFunction} from './node_async_resource.ts'
+import {jsNodeAsyncLocalStorageExport} from './node_async_local_storage.ts'
 import {asyncHooksModuleKeys} from './node_async_resource_metadata.ts'
 import {http2ModuleKeys, http2ConnectText, http2Constants} from './node_http2_metadata.ts'
 import {requireDefaultNodeHooks} from './node_module_hooks.ts'
@@ -14,7 +15,7 @@ import {
   type JsValue, jsUndefined, objectPrototype, jsObjectValue, jsObjectNew,
   defineData, jsHostObject, jsNativeFunctionNew, jsSourceCallable, jsPartialHostObject, jsDefine, jsGet, jsSet, jsBoolean,
   jsTruthy, jsIsCallable, jsFault, jsThrow, jsThrowTypeError, jsFunctionWithArity, jsString, jsToString, jsNumber, jsNull,
-  jsSourceHostFunction, jsFunctionPropertyBoundary, jsArg, jsTypeErrorClass,
+  jsSourceHostFunction, jsFunctionPropertyBoundary, jsArg, jsTypeErrorClass, defineAccessor,
   jsCallMethod, jsArrayGlobal, jsReflectGlobal, jsGetIndex,
 } from './core.ts'
 import { jsNodeError, jsNodeNativeError, jsNodeReceived } from './node_errors.ts'
@@ -551,10 +552,17 @@ export function jsElectronNodeAsyncHooksModule(): JsValue {
     const name = asyncHooksModuleKeys[i]
     if (name === 'AsyncResource') jsDefine(value, name, jsNodeAsyncResourceClass())
     else if (name === 'executionAsyncResource') jsDefine(value, name, jsNodeCurrentResourceFunction())
-    else deferredProperty(value, name, 'node:async_hooks.' + name, name === 'AsyncLocalStorage', true)
+    else if (name === 'AsyncLocalStorage' && value.kind === 'object') defineAccessor(value.value, name, jsNodeAsyncLocalStorageExport(), jsUndefined(), true)
+    else deferredProperty(value, name, 'node:async_hooks.' + name, false, true)
   }
   nodeAsyncHooksValue = value
   return value
+}
+
+/** A named ES import of node:async_hooks reads the builtin's own export. */
+export function jsElectronNodeAsyncHooksBinding(name: string): JsValue {
+  if (name !== 'AsyncLocalStorage') return jsFault('t2p: node:async_hooks import needs its admitted export: ' + name)
+  return jsGet(jsElectronNodeAsyncHooksModule(), name)
 }
 
 let nodeHttp2Value: JsValue = jsUndefined()

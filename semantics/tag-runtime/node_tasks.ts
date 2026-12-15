@@ -1,7 +1,7 @@
 'use t2 static'
 // Node22 async-source rounds. The session selects native waits and liveness;
 // this unit dispatches caller-thread callbacks and retains source leases.
-import { type JsJob, type JsValue, jsUndefined, jsJobsAreRunning, jsFault } from './core.ts'
+import { type JsJob, type JsValue, jsUndefined, jsJobsAreRunning, jsFault, jsContinuationData, jsExchangeContinuationData, jsSetContinuationData } from './core.ts'
 import { jsNodeCheckpoint } from './node_ticks.ts'
 
 export interface JsNodeTaskSource {
@@ -17,6 +17,9 @@ export interface JsNodeTaskSource {
   // Internal owner cleanup only; it must not invoke application callbacks.
   retire: JsJob
   provider: JsNodeTaskProvider
+  // AsyncContextFrame.current() when the handle was created: its callbacks
+  // run in this frame, as AsyncWrap::MakeCallback does.
+  readonly frame: JsValue
 }
 
 /** A caller-owned inbox exposes only count, head kind and one consume step.
@@ -39,7 +42,8 @@ function emptyTask(): void {}
 
 export function jsNodeTaskSource(): JsNodeTaskSource {
   const source: JsNodeTaskSource = { jobs: [], cursor: 0, scheduled: false,
-    receiving: false, referenced: false, open: true, owner:jsUndefined(), retire:emptyTask, provider: { kind: 'jobs' } }
+    receiving: false, referenced: false, open: true, owner:jsUndefined(), retire:emptyTask, provider: { kind: 'jobs' },
+    frame: jsContinuationData() }
   sources.push(source)
   return source
 }
@@ -94,7 +98,9 @@ export function jsNodeTaskClose(source: JsNodeTaskSource, closed: JsJob): void {
     source.jobs = []
     source.cursor = 0
     source.provider = { kind: 'jobs' }
-    closed()
+    // HandleWrap::OnClose calls back through the handle's MakeCallback.
+    const prior = jsExchangeContinuationData(source.frame)
+    try { closed() } finally { jsSetContinuationData(prior) }
   }}
   closing.push(task)
 }
@@ -161,13 +167,17 @@ function runSource(source: JsNodeTaskSource): void {
       if (provider.kind === 'inbox') {
         const head = provider.head()
         if (head === 0 || (!source.receiving && head !== 2)) break
-        if (provider.take()) jsNodeCheckpoint(false)
+        const prior = jsExchangeContinuationData(source.frame)
+        let checkpoint = false
+        try { checkpoint = provider.take() } finally { jsSetContinuationData(prior) }
+        if (checkpoint) jsNodeCheckpoint(false)
       } else {
         if (!source.receiving || source.cursor >= source.jobs.length) break
         const job = source.jobs[source.cursor]
         source.jobs[source.cursor] = emptyTask
         source.cursor++
-        job()
+        const prior = jsExchangeContinuationData(source.frame)
+        try { job() } finally { jsSetContinuationData(prior) }
         jsNodeCheckpoint(false)
       }
     }
