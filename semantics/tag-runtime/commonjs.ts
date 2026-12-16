@@ -1,5 +1,6 @@
 'use t2 static'
 import {jsNodeStream} from './node_readable.ts'
+import {jsNodeUtilIsPromise} from './node_util.ts'
 import {jsNodeAsyncResourceClass, jsNodeCurrentResourceFunction} from './node_async_resource.ts'
 import {jsNodeAsyncLocalStorageExport} from './node_async_local_storage.ts'
 import {asyncHooksModuleKeys} from './node_async_resource_metadata.ts'
@@ -16,7 +17,7 @@ import {
   defineData, jsHostObject, jsNativeFunctionNew, jsSourceCallable, jsPartialHostObject, jsDefine, jsGet, jsSet, jsBoolean,
   jsTruthy, jsIsCallable, jsFault, jsThrow, jsThrowTypeError, jsFunctionWithArity, jsString, jsToString, jsNumber, jsNull,
   jsSourceHostFunction, jsFunctionPropertyBoundary, jsArg, jsTypeErrorClass, defineAccessor,
-  jsCallMethod, jsArrayGlobal, jsReflectGlobal, jsGetIndex,
+  jsCallMethod, jsArrayGlobal, jsReflectGlobal, jsGetIndex, jsSameValue, jsPrimordialGetPrototypeOf,
 } from './core.ts'
 import { jsNodeError, jsNodeNativeError, jsNodeReceived } from './node_errors.ts'
 import {
@@ -87,6 +88,21 @@ function freshFrame(bundled:boolean,initialUndefined:boolean,filename:string): J
     requireBinding: jsAsyncNewCell('require', true) }
 }
 
+/** getExportsForCircularRequire: the exports of a module whose body still runs.
+ * A replaced export value or a transpiled ES module is returned as it is now.
+ * A plain object would take the prototype that warns about missing names. */
+function circularExports(object: JsValue): JsValue {
+  if (jsTruthy(jsGet(object, 'exports'))) {
+    const inspected = jsGet(object, 'exports')
+    if (!(inspected.kind === 'object' && inspected.value.internal.kind === 'proxy') &&
+        jsSameValue(jsPrimordialGetPrototypeOf(jsGet(object, 'exports')), jsObjectValue(objectPrototype)) &&
+        !jsTruthy(jsGet(jsGet(object, 'exports'), '__esModule'))) {
+      return jsFault('t2p: CommonJS circular exports and warning/prototype behavior are not admitted')
+    }
+  }
+  return jsGet(object, 'exports')
+}
+
 /** The loader owns the actual module object. Reassigning the wrapper's module
  * or exports parameter does not replace that cached object. */
 export function jsCommonJsRequire(module: JsCommonJsModule): JsValue {
@@ -104,9 +120,7 @@ export function jsCommonJsRequire(module: JsCommonJsModule): JsValue {
     const frame = module.cached[0]
     // Node observes the public loaded property on a cache hit, including a
     // user getter or an early truthy assignment during source execution.
-    if (!jsTruthy(jsGet(frame.object, 'loaded'))) {
-      return jsFault('t2p: CommonJS circular exports and warning/prototype behavior are not admitted')
-    }
+    if (!jsTruthy(jsGet(frame.object, 'loaded'))) return circularExports(frame.object)
     return jsGet(frame.object, 'exports')
   }
   const filename = module.relativeFilename === '' ? '' : nodeDeployedFile(module.relativeFilename)
@@ -599,7 +613,7 @@ let nodeUtilTypesValue: JsValue = jsUndefined()
  * names itself an ArrayBuffer. */
 export function jsElectronNodeUtilTypesModule(): JsValue {
   if (nodeUtilTypesValue.kind === 'undefined') {
-    const value = jsHostObject(jsObjectValue(objectPrototype), 'node:util/types', ['isArrayBuffer'], false)
+    const value = jsHostObject(jsObjectValue(objectPrototype), 'node:util/types', ['isArrayBuffer', 'isPromise'], false)
     if (value.kind !== 'object') return value
     const classify = (callee: JsValue, newTarget: JsValue, self: JsValue, args: JsValue[]): JsValue => {
       const input = jsArg(args, 0)
@@ -610,6 +624,7 @@ export function jsElectronNodeUtilTypesModule(): JsValue {
     }
     const isArrayBuffer = jsSourceCallable('', 0, 'function () { [native code] }', false, true, classify)
     defineData(value.value, 'isArrayBuffer', isArrayBuffer, true, true, true)
+    defineData(value.value, 'isPromise', jsNodeUtilIsPromise(), true, true, true)
     nodeUtilTypesValue = value
   }
   return nodeUtilTypesValue

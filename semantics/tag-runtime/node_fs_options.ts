@@ -52,8 +52,12 @@ export function nodeFilesystemNamedMode(value:JsValue,fallback:JsValue,name:stri
  return mode
 }
 
-// stringToFlags: only the exclusive write creation is an admitted disposition.
-export function exclusiveFlags(value:JsValue):void {
+// stringToFlags for openSync: the write-only creations are admitted dispositions.
+export function openWriteFlags(value:JsValue):string {
+ if(value.kind==='string'&&(value.value==='w'||value.value==='a'||value.value==='wx'||value.value==='xw'))return value.value
+ refusedFlags(value);return ''
+}
+function refusedFlags(value:JsValue):void {
  if(value.kind==='number'){
   if(!integral(value.value)){outOfRange('flags','an integer',value.value);return}
   if(value.value< -2147483648||value.value>2147483647){outOfRange('flags','>= -2147483648 && <= 2147483647',value.value);return}
@@ -62,9 +66,8 @@ export function exclusiveFlags(value:JsValue):void {
  if(value.kind==='undefined'||value.kind==='null'){jsFault("t2p: openSync flag 'r' requires its admitted native disposition");return}
  if(value.kind==='string'){
   const flags=value.value
-  if(flags==='wx'||flags==='xw')return
-  if(flags==='r'||flags==='rs'||flags==='sr'||flags==='r+'||flags==='rs+'||flags==='sr+'||flags==='w'||flags==='w+'||flags==='wx+'||flags==='xw+'||
-     flags==='a'||flags==='ax'||flags==='xa'||flags==='as'||flags==='sa'||flags==='a+'||flags==='ax+'||flags==='xa+'||flags==='as+'||flags==='sa+'){
+  if(flags==='r'||flags==='rs'||flags==='sr'||flags==='r+'||flags==='rs+'||flags==='sr+'||flags==='w+'||flags==='wx+'||flags==='xw+'||
+     flags==='ax'||flags==='xa'||flags==='as'||flags==='sa'||flags==='a+'||flags==='ax+'||flags==='xa+'||flags==='as+'||flags==='sa+'){
    jsFault(`t2p: openSync flag '${flags}' requires its admitted native disposition`);return
   }
  }
@@ -92,5 +95,5 @@ export function validEncoding(value:JsValue):void {
 
 export function nodeFilesystemFlags(value:JsValue):string {
  if(value.kind==='string'&&(value.value==='a'||value.value==='w'||value.value==='wx'||value.value==='xw'||value.value==='r+'||value.value==='r'))return value.value
- exclusiveFlags(value);return ''
+ refusedFlags(value);return ''
 }

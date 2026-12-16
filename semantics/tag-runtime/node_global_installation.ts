@@ -6,7 +6,7 @@ import {type GlobalNativeProperty,globalNativeProperties} from './global_metadat
 import {electronNodeGlobalProperties} from './electron_node_global_metadata.ts'
 import {jsElectronNodeBuffer} from './node_buffer_boundary.ts'
 import {jsStandardGlobal} from './standard_globals.ts'
-import {jsNodeUint8Array,jsNodeWebCrypto,jsNodeCryptoGlobalGet} from './node_web_crypto.ts'
+import {jsNodeUint8Array,jsNodeBufferClass,jsNodeWebCrypto,jsNodeCryptoGlobalGet} from './node_web_crypto.ts'
 import {jsNodeAbortClass} from './node_abort.ts'
 import {jsNodeFetchBinding} from './node_fetch.ts'
 import {jsNodeStructuredClone} from './node_structured_clone.ts'
@@ -30,6 +30,7 @@ function nativeValue(name:string):JsValue {
   if(electronNodeProfile && (name==="AbortSignal"||name==="AbortController"))return jsNodeAbortClass(name==="AbortController")
   if(electronNodeProfile && (name==="fetch"||name==="Request"||name==="Headers"||name==="Response"))return jsNodeFetchBinding(name)
   if(electronNodeProfile && name==="Uint8Array")return jsNodeUint8Array()
+  if(electronNodeProfile && (name==="ArrayBuffer"||name==="SharedArrayBuffer"))return jsNodeBufferClass(name==="SharedArrayBuffer")
   if(electronNodeProfile && name==="Crypto")return jsNodeWebCrypto(true)
   if(electronNodeProfile && name==="structuredClone")return jsNodeStructuredClone()
   if(electronNodeProfile && name==="DOMException")return jsDomExceptionClass()

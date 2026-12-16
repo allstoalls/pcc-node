@@ -174,9 +174,24 @@ function stderr(self: JsValue, args: JsValue[]): JsValue {
   hostStderrText(jsConsoleFormat(args) + '\n')
   return jsUndefined()
 }
+/** formatWithOptions styles only what it inspects: string arguments are written
+ * as they are, so a call of strings without %o and %O has no styled part. */
+function unstyledText(args: JsValue[]): boolean {
+  for (let i = 0; i < args.length; i++) if (args[i].kind !== 'string') return false
+  if (args.length < 2) return true
+  const format = utf16UnitsIntrinsic(jsToString(args[0]))
+  for (let i = 0; i + 1 < format.length; i++) if (format[i] === 37) {
+    i++
+    if (format[i] === 111 || format[i] === 79) return false
+  }
+  return true
+}
 function checkColorProfile(args: JsValue[], errorStream: boolean): void {
   // The native single-string fast path does not inspect color options.
   if (args.length === 1 && args[0].kind === 'string') return
+  checkColorTerminal(errorStream, unstyledText(args))
+}
+function checkColorTerminal(errorStream: boolean, unstyled: boolean): void {
   const force = hostProcessEnvironment('FORCE_COLOR')
   if (force.present) {
     if (force.value === '' || force.value === '1' || force.value === 'true' || force.value === '2' || force.value === '3')
@@ -184,14 +199,14 @@ function checkColorProfile(args: JsValue[], errorStream: boolean): void {
     return
   }
   const terminal = errorStream ? hostStderrIsTerminal() : hostStdoutIsTerminal()
-  if (!terminal) return
+  if (!terminal || unstyled) return
   if (hostProcessEnvironment('NODE_DISABLE_COLORS').present || hostProcessEnvironment('NO_COLOR').present) return
   const term = hostProcessEnvironment('TERM')
   if (term.present && term.value === 'dumb') return
   jsFault('t2p: console color formatting/warnings require the original Node terminal policy')
 }
 export function jsDefaultConsoleInspectOptions(): JsValue {
-  checkColorProfile([], false)
+  checkColorTerminal(false, false)
   return jsObjectNew()
 }
 function boundMethod(name: string, call: JsCall): JsValue {

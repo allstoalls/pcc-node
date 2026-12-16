@@ -13,7 +13,7 @@ import {jsNodeError,jsNodeNativeError,jsNodeReceived,jsNodeSystemError} from './
 import {inspectPrimitive} from './console.ts'
 import {type PromiseCapability} from './promise.ts'
 import {jsNodeFilesystemSubmit,jsNodeFilesystemSubmitJob} from './node_filesystem_tasks.ts'
-import {type HostFilesystemRequest,hostFilesystemOpenExclusiveSync,hostFilesystemCloseSync,hostFilesystemLinkTypeSync,hostFilesystemUnlinkSync,hostFilesystemRemoveDirectorySync,hostFilesystemRemoveTree,hostFilesystemOpenSync,hostFilesystemSync,hostFilesystemWriteRangeSync,hostFilesystemAccessSync,hostFilesystemReadSync,hostFilesystemReadLink,hostFilesystemIdentity,hostFilesystemSymlinkSync,hostFilesystemSymlink,hostFilesystemReadLinkStart,hostFilesystemReadComplete,type HostFilesystemReply} from './host_filesystem.ts'
+import {type HostFilesystemRequest,hostFilesystemCloseSync,hostFilesystemLinkTypeSync,hostFilesystemUnlinkSync,hostFilesystemRemoveDirectorySync,hostFilesystemRemoveTree,hostFilesystemOpenSync,hostFilesystemSync,hostFilesystemWriteRangeSync,hostFilesystemAccessSync,hostFilesystemReadSync,hostFilesystemReadLink,hostFilesystemIdentity,hostFilesystemSymlinkSync,hostFilesystemSymlink,hostFilesystemReadLinkStart,hostFilesystemReadComplete,type HostFilesystemReply} from './host_filesystem.ts'
 import {nodeFilesystemPath,nodeFilesystemNamedPath,nodeFilesystemErrorFrom,nodeFilesystemHasAsar,nodeFilesystemDestinationError,nodeFilesystemAsyncFunction,nodeFilesystemStart,nodeFilesystemError} from './node_filesystem_common.ts'
 import {hostProcessPlatform} from './host_process.ts'
 import {nodeRenameErrors} from './node_rename_metadata.ts'
@@ -22,7 +22,7 @@ import {nodeRmDirectoryErrno} from './node_rm_metadata.ts'
 import {nodeProfileReadlinkText,nodeProfileSymlinkText,nodeReadlinkPromisesText,nodeSymlinkPromisesText,nodeProfileStatText,nodeOpenSyncText,nodeCloseSyncText,nodeRmSyncText,electronOpenSyncText,electronRmSyncText} from './node_fs_sync_metadata.ts'
 import {nodeFsObservedMethods,electronFsObservedMethods} from './node_fs_observe_metadata.ts'
 import {nodeAppendFileSyncText} from './node_fs_append_metadata.ts'
-import {nodeFilesystemMode,inspected,outOfRange,integral,exclusiveFlags,encodingName,validEncoding,nodeFilesystemFlags as appendFlags} from './node_fs_options.ts'
+import {nodeFilesystemMode,inspected,outOfRange,integral,openWriteFlags,encodingName,validEncoding,nodeFilesystemFlags as appendFlags} from './node_fs_options.ts'
 import {jsNodeLstatBinding,jsElectronNodeStatsExport,nodeStatsFromIdentity} from './node_fs_stats.ts'
 import {jsElectronNodeStatCallbackBinding} from './node_stat.ts'
 import {electronNodeStatsExportText} from './node_stat_metadata.ts'
@@ -54,10 +54,10 @@ function allocate(file:HostFilesystemRequest):number {
 // binding.open(getValidatedPath(path), stringToFlags(flags), parseFileMode(mode, 'mode', 0o666))
 export function nodeOpenSyncCall(self:JsValue,args:JsValue[]):JsValue {
  const path=nodeFilesystemPath(jsArg(args,0))
- exclusiveFlags(jsArg(args,1))
+ const flags=openWriteFlags(jsArg(args,1))
  const mode=nodeFilesystemMode(jsArg(args,2),438)
  start()
- const reply=hostFilesystemOpenExclusiveSync(path,mode)
+ const reply=hostFilesystemOpenSync(path,mode,flags)
  if(reply.code!=='')return jsThrow(hostError(reply.code,'open',path,true))
  return jsNumber(allocate({low:reply.low,high:reply.high}))
 }
@@ -338,7 +338,7 @@ export function jsElectronNodeFsSyncBinding(name:string):JsValue {
  if(name==='unlinkSync')return observedBinding(name,'electron-node')
  if(name==='lstatSync')return jsNodeLstatBinding(true)
  if(name==='realpathSync')return jsBackendRealpathBinding()
- if(name==='readFileSync'||name==='mkdirSync'||name==='writeFileSync'||name==='existsSync')return observedBinding(name,'electron-node')
+ if(name==='readFileSync'||name==='mkdirSync'||name==='writeFileSync'||name==='writeSync'||name==='existsSync')return observedBinding(name,'electron-node')
  if(name==='rmSync'){
   if(backendRmValue.kind==='undefined')backendRmValue=makeElectronRm()
   return backendRmValue

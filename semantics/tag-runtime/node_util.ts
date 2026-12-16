@@ -249,6 +249,21 @@ function getSystemErrorMessage(args:JsValue[]):JsValue {
  return jsString(at>=0?nodeUvErrors()[at].message:'Unknown system error '+jsToString(jsNumber(errno)))
 }
 
+let isPromiseValue:JsValue=jsUndefined()
+/** util.types.isPromise is V8's IsPromise over the value's own brand: subclass
+ * instances answer true, and a thenable, an object that only inherits
+ * Promise.prototype, or a Proxy of a Promise answers false. require and import
+ * share this one function. */
+export function jsNodeUtilIsPromise():JsValue {
+ if(isPromiseValue.kind==='undefined')isPromiseValue=jsSourceCallable('',0,'function () { [native code] }',false,true,
+  (callee:JsValue,newTarget:JsValue,self:JsValue,args:JsValue[]):JsValue=>jsBoolean(kind(jsArg(args,0))==='promise'))
+ return isPromiseValue
+}
+export function jsElectronNodeUtilTypesBinding(name:string):JsValue {
+ if(name==='isPromise')return jsNodeUtilIsPromise()
+ return jsFault('t2p: node:util/types.'+name+' is not translated yet')
+}
+
 let deepStrictValue:JsValue=jsUndefined(),errorNameValue:JsValue=jsUndefined(),errorMessageValue:JsValue=jsUndefined()
 export function jsElectronNodeUtilBinding(name:string):JsValue {
  if(name==='isDeepStrictEqual'){

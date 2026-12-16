@@ -4,7 +4,7 @@
 // across refills. Native entropy completes before any byte is published.
 import {type JsObject,type JsValue,jsUndefined,jsObjectValue,objectPrototype,arrayPrototype,jsHostObject,jsPartialHostObject,jsAdmitSymbolKeys,
  jsWellKnownSymbol,jsGet,jsArrayNew,jsSetIndex,jsGetIndex,jsCall,jsConstruct,jsArg,jsNumber,jsToNumber,jsString,jsToString,jsSameValue,jsThrow,
- jsTypeErrorClass,jsRangeErrorClass,jsThrowTypeError,jsSourceCallable,jsSourceHostFunction,jsFunctionPropertyBoundary,defineData,defineDataKey,defineAccessor,defineAccessorKey,jsFault} from './core.ts'
+ jsTypeErrorClass,jsRangeErrorClass,jsThrowTypeError,jsSourceCallable,jsSourceHostFunction,jsFunctionPropertyBoundary,defineData,defineDataKey,defineAccessor,defineAccessorKey,jsFault,jsNativeFunctionNew,jsFunctionWithArity} from './core.ts'
 import {hostEntropyBytes} from './host_entropy.ts'
 import {jsNodeError} from './node_errors.ts'
 import {jsDomExceptionClass} from './dom_exception.ts'
@@ -91,6 +91,34 @@ export function jsNodeUint8Array():JsValue{
  })
  defineData(root.value,'values',values,false,true,true);defineDataKey(root.value,jsWellKnownSymbol('iterator'),values,false,true,true)
  return uint8
+}
+
+/** The buffer constructors have their identity, prototype, tag and isView.
+ * Byte views here own their cells, so no program value is a buffer yet and
+ * creating one, like the members that read its storage, is a named boundary. */
+let arrayBuffer=jsUndefined(),sharedArrayBuffer=jsUndefined()
+function bufferClass(name:string,members:string[]):JsValue{
+ const constructor=jsNativeFunctionNew(name,1,(self:JsValue,args:JsValue[]):JsValue=>jsThrowTypeError('Constructor '+name+" requires 'new'"),
+  (self:JsValue,args:JsValue[]):JsValue=>jsFault('t2p: new '+name+' needs its original storage shared with views'))
+ const proto=jsPartialHostObject(jsObjectValue(objectPrototype),name+'.prototype',members)
+ if(constructor.kind!=='object'||proto.kind!=='object')return jsFault('t2p: missing '+name+' constructor')
+ jsFunctionPropertyBoundary(constructor,name,[])
+ jsAdmitSymbolKeys(constructor,[jsWellKnownSymbol('hasInstance'),jsWellKnownSymbol('toPrimitive'),jsWellKnownSymbol('toStringTag')])
+ jsAdmitSymbolKeys(proto,[jsWellKnownSymbol('iterator'),jsWellKnownSymbol('toPrimitive'),jsWellKnownSymbol('toStringTag')])
+ defineData(constructor.value,'prototype',proto,false,false,false);defineData(proto.value,'constructor',constructor,false,true,true)
+ defineDataKey(proto.value,jsWellKnownSymbol('toStringTag'),jsString(name),false,false,true)
+ return constructor
+}
+export function jsNodeBufferClass(shared:boolean):JsValue{
+ if(shared){
+  if(sharedArrayBuffer.kind==='undefined')sharedArrayBuffer=bufferClass('SharedArrayBuffer',['byteLength','slice','maxByteLength','growable','grow'])
+  return sharedArrayBuffer
+ }
+ if(arrayBuffer.kind==='undefined'){
+  arrayBuffer=bufferClass('ArrayBuffer',['byteLength','slice','maxByteLength','resizable','resize','transfer','transferToFixedLength','detached'])
+  if(arrayBuffer.kind==='object')defineData(arrayBuffer.value,'isView',jsFunctionWithArity('isView',1,(self:JsValue,args:JsValue[]):JsValue=>({kind:'boolean',value:jsNodeIsByteView(jsArg(args,0))})),false,true,true)
+ }
+ return arrayBuffer
 }
 function randomValues(c:JsValue,t:JsValue,self:JsValue,args:JsValue[]):JsValue{
  if(!jsSameValue(self,cryptoObject))return jsThrow(jsNodeError(jsTypeErrorClass(),'ERR_INVALID_THIS','Value of "this" must be of type Crypto'))
