@@ -34,7 +34,22 @@ function isWellKnownConstructor(value:JsValue):boolean {
   jsMapClass(),jsNumberGlobal(),jsObjectGlobal(),jsPromiseGlobal(),jsRegExpGlobal(),jsSetClass(),jsStringGlobal(),jsSymbolGlobal(),jsNodeUint8Array(),jsWeakMapClass(),jsWeakSetClass()]
  return setHas(wellKnown,value)>=0
 }
-function kind(value:JsValue):string {return value.kind==='object'?value.value.internal.kind:''}
+// The internal variants this file compares, as strings: '' for a primitive,
+// 'object' for any other object. Each one is compared against a literal tag.
+function kind(value:JsValue):string {
+ if(value.kind!=='object')return ''
+ const internal=value.value.internal
+ if(internal.kind==='set')return 'set'
+ if(internal.kind==='map')return 'map'
+ if(internal.kind==='date')return 'date'
+ if(internal.kind==='regexp')return 'regexp'
+ if(internal.kind==='boxed')return 'boxed'
+ if(internal.kind==='weakmap')return 'weakmap'
+ if(internal.kind==='weakset')return 'weakset'
+ if(internal.kind==='promise')return 'promise'
+ if(internal.kind==='error')return 'error'
+ return 'object'
+}
 function isAnyArrayBuffer(value:JsValue):boolean {
  if(value.kind!=='object')return false
  const internal=value.value.internal
