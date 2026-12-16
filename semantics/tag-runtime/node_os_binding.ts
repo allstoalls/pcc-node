@@ -1,5 +1,5 @@
 'use t2 static'
-// node:os homedir and type for Electron 44.7.0 run as Node 24.21.0 (the Harness
+// node:os homedir, type, release, tmpdir and constants for Electron 44.7.0 run as Node 24.21.0 (the Harness
 // backend). Node 24.21's os module exports
 //   homedir: getCheckedFunction(_getHomeDirectory), i.e. hideStackFrames(function
 //     checkError() { const ctx = {}; const ret = fn(ctx);
@@ -14,8 +14,8 @@
 //     first non-empty value, through process.env writes) and drops one trailing
 //     '/' from a value longer than one unit; tmpdir[SymbolToPrimitive] = () => tmpdir().
 import {type JsValue,jsUndefined,jsString,jsNumber,jsNull,jsFault,jsSourceCallable,defineData,defineDataKey,jsWellKnownSymbol,newObject,jsObjectValue,jsFreezeIntrinsic} from './core.ts'
-import {hostProcessEnvironment,hostProcessPlatform} from './host_process.ts'
-import {nodeOsHomedirText,nodeOsHomedirCheckText,nodeOsHomedirPrimitiveText,nodeOsTypeText,nodeOsTypePrimitiveText,nodeOsTmpdirText,nodeOsTmpdirPrimitiveText,
+import {hostProcessEnvironment,hostProcessPlatform,hostOperatingSystemRelease} from './host_process.ts'
+import {nodeOsHomedirText,nodeOsHomedirCheckText,nodeOsHomedirPrimitiveText,nodeOsTypeText,nodeOsTypePrimitiveText,nodeOsReleaseText,nodeOsReleasePrimitiveText,nodeOsTmpdirText,nodeOsTmpdirPrimitiveText,
  type NodeOsConstantRow,nodeOsConstantsPlatform,nodeOsUdpReuseAddr,nodeOsConstantsDlopen,nodeOsConstantsErrno,nodeOsConstantsSignals,nodeOsConstantsPriority} from './node_os_metadata.ts'
 declare function utf16UnitsIntrinsic(value:string):number[]
 declare function utf16StringIntrinsic(units:number[],low:number,high:number):string
@@ -105,10 +105,23 @@ function tmpdirBinding():JsValue {
  }
  return tmpdirValue
 }
+// release: getOSRelease = () => release, uname's release.
+let releaseValue:JsValue=jsUndefined()
+function osRelease():JsValue {return jsString(hostOperatingSystemRelease())}
+function releaseBinding():JsValue {
+ if(releaseValue.kind==='undefined'){
+  const value=jsSourceCallable('getOSRelease',0,nodeOsReleaseText,false,true,(callee:JsValue,newTarget:JsValue,self:JsValue,args:JsValue[]):JsValue=>osRelease())
+  const primitive=jsSourceCallable('',0,nodeOsReleasePrimitiveText,false,true,(callee:JsValue,newTarget:JsValue,self:JsValue,args:JsValue[]):JsValue=>osRelease())
+  if(value.kind==='object')defineDataKey(value.value,jsWellKnownSymbol('toPrimitive'),primitive,true,true,true)
+  releaseValue=value
+ }
+ return releaseValue
+}
 export function jsElectronNodeOsBinding(name:string):JsValue {
  if(name==='homedir')return homedirBinding()
  if(name==='tmpdir')return tmpdirBinding()
  if(name==='constants')return constantsBinding()
  if(name==='type')return typeBinding()
+ if(name==='release')return releaseBinding()
  return jsFault('t2p: node:os.'+name+' is not translated yet')
 }

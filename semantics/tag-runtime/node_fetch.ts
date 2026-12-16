@@ -5,17 +5,19 @@ import {type JsValue,type JsObject,jsUndefined,jsNull,jsNumber,jsBoolean,jsStrin
  jsToString,jsToNumber,jsTruthy,jsIsArray,ownKeys,jsObjectValue,objectPrototype,jsPartialHostObject,jsSourceCallable,jsFunctionWithArity,
  jsFunctionPropertyBoundary,jsAdmitSymbolKeys,jsWellKnownSymbol,defineData,defineDataKey,defineAccessor,jsThrow,jsThrowTypeError,
  jsErrorNew,jsTypeErrorClass,jsRangeErrorClass,jsFault} from './core.ts'
-import {type PromiseCapability,jsPromiseCapability,jsPromiseAwait,jsPromiseMarkHandled,jsPromiseRejectIntrinsic} from './promise.ts'
+import {type PromiseCapability,jsPromiseCapability,jsPromiseAwait,jsPromiseMarkHandled,jsPromiseRejectIntrinsic,jsPromiseThenIntrinsic} from './promise.ts'
 import {type HttpLocation,nodeHttpLocation} from './node_http_location.ts'
 import {jsNodeURLGlobal} from './node_file_url.ts'
-import {jsConstruct,jsHasProperty} from './core.ts'
+import {jsConstruct,jsHasProperty,jsInstanceOf,jsObjectNew,jsArrayNew,jsSet,newObject,iteratorPrototype} from './core.ts'
+import {jsNodeAbortClass} from './node_abort.ts'
+import {jsJsonParse,jsJsonStringify} from './json.ts'
 import {hostTcpConnect,hostTcpConnectTls,hostTcpSend,hostTcpReceive,hostTcpClose} from './host_tcp.ts'
 import {type Utf8Decoder,utf8Encode,utf8Decoder,utf8Decode} from './utf8.ts'
 import {jsNodeGlobalTimer} from './node_global_timers.ts'
 import {type JsNodeBodySource,jsNodeBodySource} from './node_web_stream.ts'
 import {jsNodeByteChunk,jsNodeOwnedByteChunk,jsNodeChunkBytes,jsNodeIsByteView} from './node_web_crypto.ts'
 import {type HttpHead,type HttpBodyFraming,type HttpField,lowerAscii,headerName,fieldText,field,hasField,readHttpHead,bodyFraming,readHttpBody} from './node_fetch_wire.ts'
-import {fetchClasses,fetchText} from './node_fetch_metadata.ts'
+import {fetchClasses,fetchText,responseJsonText,headersIteratorNextText} from './node_fetch_metadata.ts'
 declare function weakMapNewIntrinsic<K extends object,V>():WeakMap<K,V>
 declare function weakMapSetIntrinsic<K extends object,V>(m:WeakMap<K,V>,key:K,v:V):void
 declare function weakMapGetIntrinsic<K extends object,V>(m:WeakMap<K,V>,key:K,otherwise:V):V
@@ -79,49 +81,142 @@ function consumeText(x:ResponseInfo):JsValue{
  const state:TextRead={reader:jsCallMethod(x.body.readable,'getReader',[]),result,decoder:utf8Decoder(),text:''}
  readTextStep(state);return result.promise
 }
-interface RequestInfo {href:string;method:string}
+function consumeJson(x:ResponseInfo):JsValue{
+ return jsPromiseThenIntrinsic(consumeText(x),jsFunctionWithArity('',1,(self:JsValue,args:JsValue[]):JsValue=>jsJsonParse(jsToString(jsArg(args,0)),jsUndefined())),jsUndefined())
+}
+interface RequestInfo {method:string;signal:JsValue;content:ResponseInfo}
 const requests:WeakMap<JsObject,RequestInfo[]>=weakMapNewIntrinsic()
 
+/** The request's own signal follows the caller's, as undici's does. */
+function followedSignal(source:JsValue):JsValue {
+ const controller=jsConstruct(jsNodeAbortClass(true),[]),signal=jsGet(controller,'signal')
+ if(source.kind==='undefined'||source.kind==='null')return signal
+ if(!jsInstanceOf(source,jsNodeAbortClass(false)))return jsFault('t2p: Request signal needs its AbortSignal conversion')
+ const follow=():void=>{jsCallMethod(controller,'abort',[jsGet(source,'reason')])}
+ if(jsTruthy(jsGet(source,'aborted')))follow()
+ else jsCallMethod(source,'addEventListener',[jsString('abort'),jsFunctionWithArity('',0,(self:JsValue,args:JsValue[]):JsValue=>{follow();return jsUndefined()})])
+ return signal
+}
+function requestMethod(raw:JsValue):string {
+ if(raw.kind==='undefined')return 'GET'
+ const value=jsToString(raw),lower=lowerAscii(value)
+ if(!headerName(value)){jsThrowTypeError("'"+value+"' is not a valid HTTP method.");return ''}
+ if(lower==='connect'||lower==='trace'||lower==='track'){jsThrowTypeError("'"+value+"' HTTP method is unsupported.");return ''}
+ if(lower==='head')return 'HEAD'
+ if(lower==='get')return 'GET'
+ if(lower==='post')return 'POST'
+ if(lower==='put')return 'PUT'
+ if(lower==='delete')return 'DELETE'
+ return lower==='options'?'OPTIONS':value
+}
 function newRequest(target:JsValue,self:JsValue,args:JsValue[]):JsValue {
  if(target.kind==='undefined')return jsThrowTypeError("Class constructor _Request cannot be invoked without 'new'")
  if(args.length===0)return jsThrowTypeError('Request constructor: 1 argument required, but 0 found.')
  const input=jsArg(args,0),init=jsArg(args,1)
- if(input.kind!=='string')return jsFault('t2p: constructing Request from another Request or URL object requires its input conversion')
- let href='',credentials=false
- try{
-  const url=jsConstruct(jsNodeURLGlobal(),[input])
-  href=jsToString(jsGet(url,'href'))
-  credentials=jsTruthy(jsGet(url,'username'))||jsTruthy(jsGet(url,'password'))
- }catch(error){return jsThrowTypeError('Failed to parse URL from '+input.value)}
- if(credentials)return jsThrowTypeError('Request cannot be constructed from a URL that includes credentials: '+input.value)
- let method='GET'
+ const none:RequestInfo[]=[]
+ const prior:RequestInfo[]=input.kind==='object'?weakMapGetIntrinsic(requests,input.value,none):none
+ if(prior.length!==0)return jsFault('t2p: constructing Request from another Request requires its state copy')
+ // Web IDL converts both arguments before the constructor steps: a URL object
+ // becomes its string, then each dictionary member is read once, in order.
+ const address=jsToString(input)
+ let rawMethod=jsUndefined(),rawHeaders=jsUndefined(),raw=jsUndefined(),rawSignal=jsUndefined()
  if(init.kind!=='undefined'&&init.kind!=='null'){
   if(init.kind!=='object')return jsFault('t2p: Request options require Web IDL dictionary conversion')
   if(init.value.internal.kind!=='ordinary')return jsFault('t2p: Request needs ordinary init dictionary storage')
-  const unsupported:string[]=['headers','body','referrer','referrerPolicy','mode','credentials','cache','redirect','integrity','keepalive','signal','window','duplex','dispatcher','priority']
+  const unsupported:string[]=['referrer','referrerPolicy','mode','credentials','cache','redirect','integrity','keepalive','window','duplex','dispatcher','priority']
   for(let n=0;n<unsupported.length;n++)if(jsHasProperty(init,unsupported[n]))return jsFault('t2p: Request option needs its original protocol: '+unsupported[n])
-  const raw=jsGet(init,'method')
-  if(raw.kind!=='undefined'){
-   const value=jsToString(raw),lower=lowerAscii(value)
-   if(!headerName(value))return jsThrowTypeError("'"+value+"' is not a valid HTTP method.")
-   if(lower==='connect'||lower==='trace'||lower==='track')return jsThrowTypeError("'"+value+"' HTTP method is unsupported.")
-   if(lower==='head')method='HEAD';else if(lower==='get')method='GET';else if(lower==='post')method='POST'
-   else if(lower==='put')method='PUT';else if(lower==='delete')method='DELETE';else if(lower==='options')method='OPTIONS';else method=value
-  }
+  rawMethod=jsGet(init,'method');rawHeaders=jsGet(init,'headers');raw=jsGet(init,'body');rawSignal=jsGet(init,'signal')
  }
+ const hasBody=raw.kind!=='undefined'&&raw.kind!=='null'
+ if(hasBody&&raw.kind!=='string'&&!jsNodeIsByteView(raw))return jsFault('t2p: Request BodyInit needs its original stream or binary protocol')
+ const fields=headerInput(rawHeaders)
+ let href='',credentials=false
+ try{
+  const url=jsConstruct(jsNodeURLGlobal(),[jsString(address)])
+  href=jsToString(jsGet(url,'href'))
+  credentials=jsTruthy(jsGet(url,'username'))||jsTruthy(jsGet(url,'password'))
+ }catch(error){return jsThrowTypeError('Failed to parse URL from '+address)}
+ if(credentials)return jsThrowTypeError('Request cannot be constructed from a URL that includes credentials: '+address)
+ const method=requestMethod(rawMethod),signal=followedSignal(rawSignal)
+ normalizeFields(fields)
+ if(hasBody&&(method==='GET'||method==='HEAD'))return jsThrowTypeError('Request with GET/HEAD method cannot have body.')
+ if(raw.kind==='string'&&!hasField(fields,'content-type'))fields.push({name:'content-type',value:'text/plain;charset=UTF-8'})
  if(self.kind!=='object')return jsFault('t2p: missing Request instance')
- const slots:RequestInfo[]=[{href,method}]
+ const slots:RequestInfo[]=[{method,signal,content:bodied(href,{status:0,reason:'',fields},raw.kind==='string'?utf8Encode(raw.value):hasBody?jsNodeChunkBytes(raw):[],hasBody)}]
  weakMapSetIntrinsic(requests,self.value,slots)
  return self
+}
+/** A header list with a closed body holding bytes. */
+function bodied(href:string,head:HttpHead,bytes:number[],hasBody:boolean):ResponseInfo {
+ const body=jsNodeBodySource((why:JsValue):void=>{})
+ if(bytes.length>0)jsPromiseMarkHandled(body.write(jsNodeOwnedByteChunk(bytes)))
+ jsPromiseMarkHandled(body.close())
+ const info:ResponseInfo={href,type:'default',head,headers:jsUndefined(),body,hasBody}
+ info.headers=object('Headers',info)
+ return info
+}
+function before(a:string,b:string):boolean {
+ const x=utf16UnitsIntrinsic(a),y=utf16UnitsIntrinsic(b)
+ let i=0
+ while(i<x.length&&i<y.length&&x[i]===y[i])i++
+ return i<x.length&&i<y.length?x[i]<y[i]:x.length<y.length
+}
+/** Sort and combine: one row per name in code-unit order, every set-cookie apart. */
+function combined(fields:HttpField[]):HttpField[] {
+ const rows:HttpField[]=[]
+ for(let i=0;i<fields.length;i++){
+  const name=fields[i].name
+  let known=false
+  if(name!=='set-cookie')for(let j=0;j<rows.length;j++)if(rows[j].name===name)known=true
+  if(known)continue
+  const row:HttpField={name,value:name==='set-cookie'?fields[i].value:field(fields,name)}
+  rows.push(row)
+  let at=rows.length-1
+  while(at>0&&before(name,rows[at-1].name)){rows[at]=rows[at-1];at--}
+  rows[at]=row
+ }
+ return rows
+}
+interface HeaderCursor {owner:ResponseInfo;kind:string;index:number}
+const headerCursors:WeakMap<JsObject,HeaderCursor[]>=weakMapNewIntrinsic()
+let headersIteratorPrototype=jsUndefined()
+function headerIterator(owner:ResponseInfo,kind:string):JsValue {
+ if(headersIteratorPrototype.kind==='undefined'){
+  const proto=newObject(jsObjectValue(iteratorPrototype),{kind:'ordinary'})
+  headersIteratorPrototype=jsObjectValue(proto)
+  defineData(proto,'next',jsSourceCallable('next',0,headersIteratorNextText,false,true,(c:JsValue,t:JsValue,self:JsValue,args:JsValue[]):JsValue=>{
+   const none:HeaderCursor[]=[]
+   const states:HeaderCursor[]=self.kind==='object'?weakMapGetIntrinsic(headerCursors,self.value,none):none
+   if(states.length===0)return jsThrowTypeError("'next' called on an object that does not implement interface Headers Iterator.")
+   const state=states[0],rows=combined(state.owner.head.fields),result=jsObjectNew(),done=state.index>=rows.length
+   let value=jsUndefined()
+   if(!done){
+    const row=rows[state.index];state.index++
+    value=state.kind==='keys'?jsString(row.name):state.kind==='values'?jsString(row.value):jsArrayNew([jsString(row.name),jsString(row.value)])
+   }
+   jsSet(result,'value',value);jsSet(result,'done',jsBoolean(done))
+   return result
+  }),true,true,true)
+  defineDataKey(proto,jsWellKnownSymbol('toStringTag'),jsString('Headers Iterator'),false,false,true)
+ }
+ const iterator=newObject(headersIteratorPrototype,{kind:'ordinary'})
+ const states:HeaderCursor[]=[{owner,kind,index:0}]
+ weakMapSetIntrinsic(headerCursors,iterator,states)
+ return jsObjectValue(iterator)
+}
+function removeField(fields:HttpField[],name:string):void {
+ let kept=0
+ for(let i=0;i<fields.length;i++)if(fields[i].name!==name){fields[kept]=fields[i];kept++}
+ while(fields.length>kept)fields.pop()
 }
 function member(name:string,key:string,self:JsValue,args:JsValue[]):JsValue{
  if(name==='Request'){
   const empty:RequestInfo[]=[]
   const info:RequestInfo[]=self.kind==='object'?weakMapGetIntrinsic(requests,self.value,empty):empty
   if(info.length===0)return jsThrowTypeError('Illegal invocation')
-  if(key==='url')return jsString(info[0].href)
   if(key==='method')return jsString(info[0].method)
-  return key==='body'?jsNull():jsBoolean(false)
+  if(key==='signal')return info[0].signal
+  return content(info[0].content,key)
  }
  const none:ResponseInfo[]=[]
  const slots=name==='Headers'?headerSlots:responseSlots
@@ -129,21 +224,36 @@ function member(name:string,key:string,self:JsValue,args:JsValue[]):JsValue{
  if(owners.length===0)return jsThrowTypeError('Illegal invocation')
  const x=owners[0]
  if(name==='Headers'){
-  const k=lowerAscii(jsToString(jsArg(args,0)))
-  if(!headerName(k))return jsThrowTypeError('Invalid header name')
+  if(key==='entries'||key==='keys'||key==='values')return headerIterator(x,key)
+  const needed=key==='append'||key==='set'?2:1
+  if(args.length<needed)return jsThrowTypeError('Headers.'+key+': '+needed+' argument'+(needed===1?'':'s')+' required, but'+(args.length===1?' only':'')+' '+args.length+' found.')
+  const label=byteString(jsArg(args,0)),k=lowerAscii(label)
+  if(needed===2){
+   const rows:HttpField[]=[{name:label,value:byteString(jsArg(args,1))}]
+   normalizeNamed(rows,'Headers.'+key)
+   if(key==='set')removeField(x.head.fields,k)
+   x.head.fields.push(rows[0])
+   return jsUndefined()
+  }
+  if(!headerName(k))return jsThrowTypeError('Headers.'+key+': "'+label+'" is an invalid header name.')
+  if(key==='delete'){removeField(x.head.fields,k);return jsUndefined()}
   if(key==='has')return jsBoolean(hasField(x.head.fields,k))
   return hasField(x.head.fields,k)?jsString(field(x.head.fields,k)):jsNull()
  }
  if(key==='status')return jsNumber(x.head.status)
  if(key==='ok')return jsBoolean(x.head.status>=200&&x.head.status<300)
  if(key==='statusText')return jsString(x.head.reason)
+ if(key==='type')return jsString(x.type)
+ if(key==='redirected')return jsBoolean(false)
+ return content(x,key)
+}
+/** The members Request and Response share. */
+function content(x:ResponseInfo,key:string):JsValue{
  if(key==='body')return x.hasBody?x.body.readable:jsNull()
  if(key==='bodyUsed')return jsBoolean(x.body.disturbed())
  if(key==='headers')return x.headers
  if(key==='url')return jsString(x.href)
- if(key==='type')return jsString(x.type)
- if(key==='redirected')return jsBoolean(false)
- return consumeText(x)
+ return key==='json'?consumeJson(x):consumeText(x)
 }
 function binding(name:string):ClassBinding{
  for(let i=0;i<classes.length;i++)if(classes[i].name===name)return classes[i]
@@ -151,11 +261,11 @@ function binding(name:string):ClassBinding{
   const row=fetchClasses[i]
   if(row.name!==name)continue
   const proto=jsPartialHostObject(jsObjectValue(objectPrototype),name+'.prototype',row.deferred)
-  const ctor=jsSourceCallable(name,name==='Request'?1:0,row.text,true,true,(c:JsValue,t:JsValue,v:JsValue,args:JsValue[]):JsValue=>name==='Request'?newRequest(t,v,args):name==='Response'?newResponse(t,v,args):jsFault('t2p: public '+name+' construction requires its complete dictionary protocol'))
+  const ctor=jsSourceCallable(name,name==='Request'?1:0,row.text,true,true,(c:JsValue,t:JsValue,v:JsValue,args:JsValue[]):JsValue=>name==='Request'?newRequest(t,v,args):name==='Response'?newResponse(t,v,args):name==='Headers'?newHeaders(t,v,args):jsFault('t2p: public '+name+' construction requires its complete dictionary protocol'))
   if(ctor.kind!=='object'||proto.kind!=='object')jsFault('t2p: missing Fetch prototype')
   if(ctor.kind==='object')defineData(ctor.value,'prototype',proto,false,false,false)
   jsFunctionPropertyBoundary(ctor,name,row.statics);jsAdmitSymbolKeys(ctor,[jsWellKnownSymbol('hasInstance'),jsWellKnownSymbol('toPrimitive')])
-  jsAdmitSymbolKeys(proto,[jsWellKnownSymbol('toStringTag'),jsWellKnownSymbol('toPrimitive')])
+  jsAdmitSymbolKeys(proto,name==='Headers'?[jsWellKnownSymbol('toStringTag'),jsWellKnownSymbol('toPrimitive'),jsWellKnownSymbol('iterator')]:[jsWellKnownSymbol('toStringTag'),jsWellKnownSymbol('toPrimitive')])
   if(proto.kind==='object'){
    defineData(proto.value,'constructor',ctor,false,true,true)
    defineDataKey(proto.value,jsWellKnownSymbol('toStringTag'),jsString(name),false,false,true)
@@ -163,7 +273,9 @@ function binding(name:string):ClassBinding{
     const m=row.members[j],key=m.key
     const fn=jsSourceCallable(m.name,m.arity,m.text,false,true,(c:JsValue,t:JsValue,v:JsValue,args:JsValue[]):JsValue=>member(name,key,v,args))
     if(m.getter)defineAccessor(proto.value,key,fn,jsUndefined(),m.enumerable);else defineData(proto.value,key,fn,m.enumerable,true,true)
+    if(name==='Headers'&&key==='entries')defineDataKey(proto.value,jsWellKnownSymbol('iterator'),fn,false,true,true)
    }
+   if(name==='Response'&&ctor.kind==='object')defineData(ctor.value,'json',jsSourceCallable('json',1,responseJsonText,false,true,(c:JsValue,t:JsValue,v:JsValue,args:JsValue[]):JsValue=>responseJson(args)),true,true,true)
   }
   const item:ClassBinding={name,ctor,proto};classes.push(item);return item
  }
@@ -171,7 +283,7 @@ function binding(name:string):ClassBinding{
 }
 function object(name:string,x:ResponseInfo):JsValue{
  const result=jsPartialHostObject(binding(name).proto,name,[])
- jsAdmitSymbolKeys(result,[jsWellKnownSymbol('toStringTag'),jsWellKnownSymbol('toPrimitive')])
+ jsAdmitSymbolKeys(result,[jsWellKnownSymbol('toStringTag'),jsWellKnownSymbol('toPrimitive'),jsWellKnownSymbol('iterator')])
  const rows:ResponseInfo[]=[x]
  const slots=name==='Headers'?headerSlots:responseSlots
  if(result.kind==='object')weakMapSetIntrinsic(slots,result.value,rows)
@@ -198,28 +310,36 @@ function headerInput(input:JsValue):HttpField[] {
  return fields
 }
 function headerWhitespace(n:number):boolean{return n===9||n===10||n===13||n===32}
-function normalizeFields(fields:HttpField[]):void {
+function normalizeFields(fields:HttpField[]):void {normalizeNamed(fields,'Headers.append')}
+function normalizeNamed(fields:HttpField[],operation:string):void {
  for(let i=0;i<fields.length;i++){
   const row=fields[i],u=utf16UnitsIntrinsic(row.value)
-  if(!headerName(row.name)){jsThrowTypeError('Headers.append: "'+row.name+'" is an invalid header name.');return}
+  if(!headerName(row.name)){jsThrowTypeError(operation+': "'+row.name+'" is an invalid header name.');return}
   let a=0,b=u.length
   while(a<b&&headerWhitespace(u[a]))a++
   while(b>a&&headerWhitespace(u[b-1]))b--
   for(let j=a;j<b;j++)if(u[j]===0||u[j]===10||u[j]===13){
-   jsThrowTypeError('Headers.append: "'+row.value+'" is an invalid header value.');return
+   jsThrowTypeError(operation+': "'+row.value+'" is an invalid header value.');return
   }
   row.name=lowerAscii(row.name);row.value=utf16StringIntrinsic(u,a,b)
  }
 }
-function newResponse(target:JsValue,self:JsValue,args:JsValue[]):JsValue {
- if(target.kind==='undefined')return jsThrowTypeError("Class constructor _Response cannot be invoked without 'new'")
- const raw=jsArg(args,0),init=jsArg(args,1)
- const hasBody=raw.kind!=='undefined'&&raw.kind!=='null'
- if(hasBody&&raw.kind!=='string'&&!jsNodeIsByteView(raw))return jsFault('t2p: Response BodyInit needs its original stream or binary protocol')
+function newHeaders(target:JsValue,self:JsValue,args:JsValue[]):JsValue {
+ if(target.kind==='undefined')return jsThrowTypeError("Class constructor _Headers cannot be invoked without 'new'")
+ const fields=headerInput(jsArg(args,0))
+ normalizeFields(fields)
+ if(self.kind!=='object')return jsFault('t2p: missing Headers instance storage')
+ const info:ResponseInfo={href:'',type:'default',head:{status:0,reason:'',fields},headers:self,body:jsNodeBodySource((why:JsValue):void=>{}),hasBody:false}
+ const rows:ResponseInfo[]=[info]
+ weakMapSetIntrinsic(headerSlots,self.value,rows)
+ return self
+}
+/** Web IDL reads init before bytes() extracts a snapshot of a BufferSource. */
+function response(init:JsValue,hasBody:boolean,type:string,bytes:()=>number[]):ResponseInfo[] {
  let status=200,reason=''
  let fields:HttpField[]=[]
  if(init.kind!=='undefined'&&init.kind!=='null'){
-  if(init.kind!=='object')return jsFault('t2p: Response needs its Web IDL dictionary conversion')
+  if(init.kind!=='object'){jsFault('t2p: Response needs its Web IDL dictionary conversion');return []}
   fields=headerInput(jsGet(init,'headers'))
   const code=jsGet(init,'status')
   if(code.kind!=='undefined'){
@@ -229,26 +349,30 @@ function newResponse(target:JsValue,self:JsValue,args:JsValue[]):JsValue {
   const message=jsGet(init,'statusText')
   if(message.kind!=='undefined')reason=byteString(message)
  }
- if(status<200||status>599)return jsThrow(jsErrorNew(jsRangeErrorClass(),'init["status"] must be in the range of 200 to 599, inclusive.'))
+ if(status<200||status>599){jsThrow(jsErrorNew(jsRangeErrorClass(),'init["status"] must be in the range of 200 to 599, inclusive.'));return []}
  const units=utf16UnitsIntrinsic(reason)
- for(let i=0;i<units.length;i++)if(units[i]<32&&units[i]!==9||units[i]===127)return jsThrowTypeError('Invalid statusText')
+ for(let i=0;i<units.length;i++)if(units[i]<32&&units[i]!==9||units[i]===127){jsThrowTypeError('Invalid statusText');return []}
  normalizeFields(fields)
- if(hasBody&&(status===204||status===205||status===304))return jsThrowTypeError('Response constructor: Invalid response status code '+status)
- if(raw.kind==='string'&&!hasField(fields,'content-type'))fields.push({name:'content-type',value:'text/plain;charset=UTF-8'})
- // Web IDL reads init before extracting a snapshot of a BufferSource.
- let bytes:number[]=[]
- if(raw.kind==='string')bytes=utf8Encode(raw.value)
- else if(hasBody)bytes=jsNodeChunkBytes(raw)
- const body=jsNodeBodySource((why:JsValue):void=>{})
- if(bytes.length>0)jsPromiseMarkHandled(body.write(jsNodeOwnedByteChunk(bytes)))
- jsPromiseMarkHandled(body.close())
- const head:HttpHead={status,reason,fields}
- const info:ResponseInfo={href:'',type:'default',head,headers:jsUndefined(),body,hasBody}
- info.headers=object('Headers',info)
- if(self.kind!=='object')return jsFault('t2p: missing Response instance storage')
- const rows:ResponseInfo[]=[info]
+ if(hasBody&&(status===204||status===205||status===304)){jsThrowTypeError('Response constructor: Invalid response status code '+status);return []}
+ if(type!==''&&!hasField(fields,'content-type'))fields.push({name:'content-type',value:type})
+ return [bodied('',{status,reason,fields},bytes(),hasBody)]
+}
+function newResponse(target:JsValue,self:JsValue,args:JsValue[]):JsValue {
+ if(target.kind==='undefined')return jsThrowTypeError("Class constructor _Response cannot be invoked without 'new'")
+ const raw=jsArg(args,0)
+ const hasBody=raw.kind!=='undefined'&&raw.kind!=='null'
+ if(hasBody&&raw.kind!=='string'&&!jsNodeIsByteView(raw))return jsFault('t2p: Response BodyInit needs its original stream or binary protocol')
+ const rows=response(jsArg(args,1),hasBody,raw.kind==='string'?'text/plain;charset=UTF-8':'',():number[]=>raw.kind==='string'?utf8Encode(raw.value):hasBody?jsNodeChunkBytes(raw):[])
+ if(self.kind!=='object'||rows.length===0)return jsFault('t2p: missing Response instance storage')
  weakMapSetIntrinsic(responseSlots,self.value,rows)
  return self
+}
+function responseJson(args:JsValue[]):JsValue {
+ if(args.length===0)return jsThrowTypeError('Response.json: 1 argument required, but 0 found.')
+ const text=jsJsonStringify(jsArg(args,0),jsUndefined(),jsUndefined())
+ if(text.kind!=='string')return jsThrowTypeError('Value is not JSON serializable')
+ const rows=response(jsArg(args,1),true,'application/json',():number[]=>utf8Encode(text.value))
+ return rows.length===0?jsUndefined():object('Response',rows[0])
 }
 function pump(x:Exchange):void{
  if(x.stopped)return

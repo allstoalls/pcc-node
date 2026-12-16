@@ -6,6 +6,8 @@ export const nodeOsHomedirCheckText="function checkError() {\n    const ctx = {}
 export const nodeOsHomedirPrimitiveText="() => getHomeDirectory()"
 export const nodeOsTypeText="() => type"
 export const nodeOsTypePrimitiveText="() => getOSType()"
+export const nodeOsReleaseText="() => release"
+export const nodeOsReleasePrimitiveText="() => getOSRelease()"
 // tmpdir is os.js's own function tmpdir over internalBinding('credentials').getTempDir.
 export const nodeOsTmpdirText="function tmpdir() {\n  if (isWindows) {\n    const path = process.env.TEMP ||\n           process.env.TMP ||\n           (process.env.SystemRoot || process.env.windir) + '\\\\temp';\n\n    if (path.length > 1 && path[path.length - 1] === '\\\\' && path[path.length - 2] !== ':') {\n      return StringPrototypeSlice(path, 0, -1);\n    }\n\n    return path;\n  }\n\n  return getTempDir() || '/tmp';\n}"
 export const nodeOsTmpdirPrimitiveText="() => tmpdir()"

@@ -31,7 +31,7 @@ export function fieldText(s:string):string{
 }
 export function field(fields:HttpField[],name:string):string{
  let result='',seen=false
- for(let i=0;i<fields.length;i++)if(fields[i].name===name){if(seen)result+=', ';result+=fields[i].value;seen=true}
+ for(let i=0;i<fields.length;i++)if(fields[i].name===name){if(seen)result+=name==='cookie'?'; ':', ';result+=fields[i].value;seen=true}
  return result
 }
 export function hasField(fields:HttpField[],name:string):boolean{

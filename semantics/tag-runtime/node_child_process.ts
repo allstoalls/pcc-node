@@ -18,11 +18,12 @@
 // but whose exit has not been delivered is a zombie, which accepts the signal.
 // Other stdio shapes, PATH lookup, shell, argv0, detached, uid/gid, timeout,
 // AbortSignal, advanced serialization, handle passing, other signals, unref and
-// the Control's ref counting keep named boundaries.
+// the parent Control's ref counting keep named boundaries. A process started with
+// NODE_CHANNEL_FD adopts that descriptor as its own channel (jsNodeForkChild).
 import {type JsValue,type JsObject,jsUndefined,jsNull,jsString,jsNumber,jsBoolean,jsFault,jsThrow,jsGet,jsSet,jsGetKey,jsSetKey,jsTypeof,jsTruthy,
  jsObjectNew,jsSourceCallable,jsFunctionWithArity,jsHostObject,newObject,jsObjectValue,defineData,defineDataKey,defineAccessorKey,jsCallSource,
- jsWellKnownSymbol,jsSymbolDescribed,jsErrorNew,jsErrorClass,jsTypeErrorClass,jsArg,jsIsArray,jsArrayNew,jsArrayLength,jsGetIndex,jsToString,
- jsForInStart,jsForInNext,jsForInValue,jsCopyDataProperties,jsHasOwnProperty} from './core.ts'
+ jsWellKnownSymbol,jsSymbolDescribed,jsErrorNew,jsErrorClass,jsTypeErrorClass,jsArg,jsIsArray,jsArrayNew,jsArrayLength,jsRegisteredSymbol,jsGetIndex,jsToString,
+ jsForInStart,jsForInNext,jsForInValue,jsCopyDataProperties,jsHasOwnProperty,jsAdmitSymbolKeys} from './core.ts'
 import {jsNodeError,jsNodeReceived} from './node_errors.ts'
 import {jsNodeNextTick} from './node_ticks.ts'
 import {jsJsonStringify,jsJsonParse} from './json.ts'
@@ -33,8 +34,10 @@ import {type HostChildEvent,type HostChildStart,hostChildStart,hostChildStartCha
 import {type JsOwnedChild,jsOwnNativeChild,jsOwnedChildSignal} from './node_child_tasks.ts'
 import {jsNodeTaskSource,jsNodeTaskStart,jsNodeTaskPost,jsNodeTaskRef,jsNodeTaskClose} from './node_tasks.ts'
 import {jsNodeChildPipeSocket,jsNodeChildPipeData,jsNodeChildPipeEnd} from './node_net_socket.ts'
+import {type JsTcpHandle,jsOwnNativeTcp,jsTcpReadStart,jsTcpReceive,jsTcpWrite,jsTcpRef,jsTcpClose} from './node_tcp_tasks.ts'
+import {hostTcpAdopt} from './host_tcp.ts'
 import {hostProcessEnvironment,hostProcessEnvironmentNames,hostProcessWorkingDirectory,hostProcessPlatform} from './host_process.ts'
-import {type NodeChildMember,nodeSpawnCallable,nodeChildProcessCallable,nodeChildControlCallable,nodeChildProcessMembers,nodeChildControlMembers,nodeChildChannelTexts} from './node_child_process_metadata.ts'
+import {type NodeChildMember,nodeSpawnCallable,nodeChildProcessCallable,nodeChildControlCallable,nodeChildProcessMembers,nodeChildControlMembers,nodeChildChannelTexts,nodeChildProcessFunctions} from './node_child_process_metadata.ts'
 declare function weakMapNewIntrinsic<K extends object,V>():WeakMap<K,V>
 declare function weakMapSetIntrinsic<K extends object,V>(map:WeakMap<K,V>,key:K,value:V):void
 declare function weakMapHasIntrinsic<K extends object,V>(map:WeakMap<K,V>,key:K):boolean
@@ -44,13 +47,17 @@ declare function utf16StringIntrinsic(units:number[],low:number,high:number):str
 
 // The IPC Pipe handle: setupChannel's JSON decoder, the writes queued behind the
 // kernel (writeQueueSize) and their completion callbacks, in order.
-interface ChannelState {owned:JsOwnedChild[];open:boolean;buffering:boolean;json:string;decoder:Utf8Decoder;sizes:number[];callbacks:JsValue[];queueSize:number;pending:JsValue[];target:JsValue;control:JsValue}
+interface ChannelState {owned:JsOwnedChild[];open:boolean;buffering:boolean;json:string;decoder:Utf8Decoder;sizes:number[];callbacks:JsValue[];queueSize:number;pending:JsValue[];target:JsValue;control:JsValue;
+ // The child's own end of the channel: an adopted descriptor, the messages behind
+ // its pending write, and the Control's reference count.
+ stream:JsTcpHandle[];outbox:number[][];refs:number;explicitRef:boolean}
 // The Process handle: its owned native child, until onexit closes it.
 interface ProcessState {owned:JsOwnedChild[];open:boolean;stdout:JsValue;stderr:JsValue;channel:ChannelState[]}
 const processes=weakMapNewIntrinsic<JsObject,ProcessState>()
 const channels=weakMapNewIntrinsic<JsObject,ChannelState>()
+const controls=weakMapNewIntrinsic<JsObject,ChannelState>()
 const noProcess:ProcessState={owned:[],open:false,stdout:jsUndefined(),stderr:jsUndefined(),channel:[]}
-const noChannel:ChannelState={owned:[],open:false,buffering:false,json:'',decoder:utf8Decoder(),sizes:[],callbacks:[],queueSize:0,pending:[],target:jsUndefined(),control:jsUndefined()}
+const noChannel:ChannelState={owned:[],open:false,buffering:false,json:'',decoder:utf8Decoder(),sizes:[],callbacks:[],queueSize:0,pending:[],target:jsUndefined(),control:jsUndefined(),stream:[],outbox:[],refs:0,explicitRef:false}
 interface ChildRealm {emitter:JsNode24Emitter;childProcess:JsValue;prototype:JsValue;control:JsValue;controlPrototype:JsValue;spawn:JsValue
  kChannelHandle:JsValue;kPendingMessages:JsValue;errnoPrototype:JsValue;spawnMember:JsValue}
 const realms:ChildRealm[]=[]
@@ -65,7 +72,7 @@ const errnos:Errno[]=[{code:'EPERM',darwin:1,linux:1},{code:'ENOENT',darwin:2,li
  {code:'EIO',darwin:5,linux:5},{code:'E2BIG',darwin:7,linux:7},{code:'ENOEXEC',darwin:8,linux:8},{code:'EBADF',darwin:9,linux:9},{code:'ENOMEM',darwin:12,linux:12},
  {code:'EACCES',darwin:13,linux:13},{code:'EFAULT',darwin:14,linux:14},{code:'ENOTDIR',darwin:20,linux:20},{code:'EISDIR',darwin:21,linux:21},
  {code:'EINVAL',darwin:22,linux:22},{code:'ENFILE',darwin:23,linux:23},{code:'EMFILE',darwin:24,linux:24},{code:'ETXTBSY',darwin:26,linux:26},
- {code:'EPIPE',darwin:32,linux:32},{code:'EAGAIN',darwin:35,linux:11},{code:'ENOTSUP',darwin:45,linux:95},{code:'ECONNRESET',darwin:54,linux:104},
+ {code:'EPIPE',darwin:32,linux:32},{code:'EAGAIN',darwin:35,linux:11},{code:'EADDRINUSE',darwin:48,linux:98},{code:'EADDRNOTAVAIL',darwin:49,linux:99},{code:'ETIMEDOUT',darwin:60,linux:110},{code:'ENOTSUP',darwin:45,linux:95},{code:'ECONNRESET',darwin:54,linux:104},
  {code:'ENOTCONN',darwin:57,linux:107},{code:'ELOOP',darwin:62,linux:40},{code:'ENAMETOOLONG',darwin:63,linux:36},{code:'ENOSYS',darwin:78,linux:38},
  {code:'ECANCELED',darwin:89,linux:125}]
 interface Signal {name:string;number:number}
@@ -126,6 +133,9 @@ function errnoException(r:ChildRealm,code:string,syscall:string):JsValue {
  defineData(error.value,'syscall',jsString(syscall),true,true,true)
  return error
 }
+/** new ErrnoException(err, syscall) for a native stream's failure code. */
+export function jsNodeErrnoException(code:string,syscall:string):JsValue {return errnoException(realm(),code,syscall)}
+export function jsNodeUvErrno(code:string):number {return uvErrno(code)}
 function invalidType(name:string,type:string,value:JsValue):JsValue {
  // A dotted name is a property.
  const units=utf16UnitsIntrinsic(name)
@@ -197,6 +207,39 @@ function channelClose(channel:ChannelState):void {
  if(!channel.open)return
  channel.open=false
  if(channel.owned.length>0&&channel.owned[0].key!==0)hostChildChannelClose(channel.owned[0].key)
+ if(channel.stream.length>0){
+  const behind=channel.outbox.length
+  channel.outbox=[]
+  jsTcpClose(channel.stream[0],():void=>{for(let i=0;i<behind;i++)channelWritten(channel)})
+ }
+}
+interface ChannelWrite {code:string;queued:number}
+/** pipe.writeUtf8String: an error code, or how many bytes stay behind the kernel. */
+function channelWrite(channel:ChannelState,bytes:number[]):ChannelWrite {
+ if(!channel.open)return {code:'EBADF',queued:0}
+ if(channel.stream.length>0){
+  const stream=channel.stream[0]
+  if(stream.writing){channel.outbox.push(bytes);return {code:'',queued:bytes.length}}
+  const sent=jsTcpWrite(stream,bytes,(code:string):void=>channelFlush(channel))
+  return {code:sent.code,queued:sent.code===''&&sent.async?bytes.length:0}
+ }
+ if(channel.owned.length>0&&channel.owned[0].key!==0){
+  const written=hostChildChannelWrite(channel.owned[0].key,bytes)
+  return {code:written.code,queued:written.queued}
+ }
+ return {code:'EBADF',queued:0}
+}
+/** One queued write completed: complete its request, then start the next. */
+function channelFlush(channel:ChannelState):void {
+ channelWritten(channel)
+ while(channel.open&&channel.outbox.length>0){
+  const bytes=channel.outbox[0],rest:number[][]=[]
+  for(let i=1;i<channel.outbox.length;i++)rest.push(channel.outbox[i])
+  channel.outbox=rest
+  const sent=jsTcpWrite(channel.stream[0],bytes,(code:string):void=>channelFlush(channel))
+  if(sent.code===''&&sent.async)return
+  channelWritten(channel)
+ }
 }
 function isInternal(message:JsValue):boolean {
  if(message.kind!=='object'||jsTypeof(message)==='function')return false
@@ -249,7 +292,8 @@ function channelEnd(channel:ChannelState):void {
  call(target,'disconnect',[])
  channelClose(channel)
  jsSet(target,'channel',jsNull())
- maybeClose(target)
+ // maybeClose counts a ChildProcess's handles; process has none to count.
+ if(channel.stream.length===0)maybeClose(target)
 }
 function channelWritten(channel:ChannelState):void {
  if(channel.sizes.length===0)return
@@ -287,11 +331,7 @@ function sendNow(r:ChildRealm,channel:ChannelState,self:JsValue,args:JsValue[]):
  if(jsTruthy(jsGet(self,'_handleQueue')))return boundary('send behind queued handles')
  // writeChannelMessage: JSONStringify(message) + '\n' through writeUtf8String.
  const text=jsToString(jsJsonStringify(message,jsUndefined(),jsUndefined()))+'\n'
- let code='EBADF',queued=0
- if(channel.open&&channel.owned.length>0&&channel.owned[0].key!==0){
-  const written=hostChildChannelWrite(channel.owned[0].key,utf8Encode(text))
-  code=written.code;queued=written.queued
- }
+ const written=channelWrite(channel,utf8Encode(text)),code=written.code,queued=written.queued
  if(code===''){
   if(queued>0){channel.sizes.push(queued);channel.callbacks.push(callback);channel.queueSize+=queued}
   else if(jsTypeof(callback)==='function'){const cb=callback;jsNodeNextTick(():void=>{jsCallSource(cb,jsUndefined(),[jsNull()],'callback',true)})}
@@ -344,8 +384,9 @@ function setupChannel(r:ChildRealm,target:JsValue,owned:JsOwnedChild[]):ChannelS
  const texts=nodeChildChannelTexts()
  const control=newControl(r)
  const handle=jsHostObject(jsNull(),'Pipe',[],false)
- const channel:ChannelState={owned:owned,open:true,buffering:false,json:'',decoder:utf8Decoder(),sizes:[],callbacks:[],queueSize:0,pending:[],target:target,control:control}
+ const channel:ChannelState={owned:owned,open:true,buffering:false,json:'',decoder:utf8Decoder(),sizes:[],callbacks:[],queueSize:0,pending:[],target:target,control:control,stream:[],outbox:[],refs:0,explicitRef:false}
  if(handle.kind==='object')weakMapSetIntrinsic(channels,handle.value,channel)
+ if(control.kind==='object')weakMapSetIntrinsic(controls,control.value,channel)
  jsSet(target,'channel',control)
  jsSetKey(target,r.kChannelHandle,handle)
  if(target.kind==='object'){
@@ -382,6 +423,46 @@ function setupChannel(r:ChildRealm,target:JsValue,owned:JsOwnedChild[]):ChannelS
  jsSet(target,'disconnect',jsSourceCallable(texts.disconnect.name,texts.disconnect.length,texts.disconnect.text,false,true,(c:JsValue,n:JsValue,self:JsValue,args:JsValue[]):JsValue=>disconnect(self)))
  jsSet(target,'_disconnect',jsSourceCallable(texts._disconnect.name,texts._disconnect.length,texts._disconnect.text,false,true,(c:JsValue,n:JsValue,self:JsValue,args:JsValue[]):JsValue=>disconnectNow(r,channel,self)))
  return channel
+}
+
+/** Control: reference counting for the child's own channel (its Pipe starts unreferenced). */
+function controlCall(self:JsValue,key:string):JsValue {
+ if(self.kind!=='object'||!weakMapHasIntrinsic(controls,self.value))return boundary('Control.prototype.'+key+' on another receiver')
+ const channel=weakMapGetIntrinsic(controls,self.value,noChannel)
+ if(channel.stream.length===0)return boundary('Control.prototype.'+key+' (channel ref counting)')
+ const stream=channel.stream[0]
+ if(key==='ref'||key==='unref'){channel.explicitRef=true;jsTcpRef(stream,key==='ref')}
+ else if(key==='refCounted'){channel.refs++;if(channel.refs===1&&!channel.explicitRef)jsTcpRef(stream,true)}
+ else if(key==='unrefCounted'){channel.refs--;if(channel.refs===0&&!channel.explicitRef)jsTcpRef(stream,false)}
+ else return boundary('Control.prototype.'+key)
+ return jsUndefined()
+}
+/** child_process._forkChild(fd, 'json'): process.send and the parent's messages. */
+export function jsNodeForkChild(process:JsValue,fd:number):void {
+ const r=realm()
+ const opened=hostTcpAdopt(fd)
+ if(opened.code!==''||opened.stage==='unsupported'){boundary('an inherited IPC descriptor on this target ('+opened.code+')');return}
+ for(let owner=process;owner.kind==='object'&&owner.value.internal.kind==='host_object';owner=owner.value.proto)jsAdmitSymbolKeys(owner,[r.kChannelHandle])
+ const channel=setupChannel(r,process,[])
+ const stream=jsOwnNativeTcp(opened.count,process,():void=>{
+  const chunk=jsTcpReceive(channel.stream[0])
+  if(chunk.state==='pending')return
+  // channel.onread without an arrayBuffer: the parent closed its end.
+  if(chunk.state!=='')channelEnd(channel)
+  else channelRead(channel,chunk.bytes)
+ })
+ channel.stream.push(stream)
+ jsTcpRef(stream,false)
+ jsTcpReadStart(stream)
+ const counted=(name:JsValue):boolean=>name.kind==='string'&&(name.value==='message'||name.value==='disconnect')
+ call(process,'on',[jsString('newListener'),jsFunctionWithArity('onNewListener',1,(s:JsValue,args:JsValue[]):JsValue=>{
+  if(counted(jsArg(args,0)))controlCall(channel.control,'refCounted')
+  return jsUndefined()
+ })])
+ call(process,'on',[jsString('removeListener'),jsFunctionWithArity('onRemoveListener',1,(s:JsValue,args:JsValue[]):JsValue=>{
+  if(counted(jsArg(args,0)))controlCall(channel.control,'unrefCounted')
+  return jsUndefined()
+ })])
 }
 
 // --- ChildProcess ---
@@ -672,7 +753,7 @@ function realm():ChildRealm {
   if(row.accessor){
    const get=jsSourceCallable(row.getName,0,row.getText,false,true,(c:JsValue,n:JsValue,self:JsValue,args:JsValue[]):JsValue=>boundary('Control '+k))
    defineAccessorKey(controlPrototype.value,jsString(k),get,jsUndefined(),row.enumerable)
-  }else defineDataKey(controlPrototype.value,jsString(k),member(row,(self:JsValue,args:JsValue[]):JsValue=>boundary('Control.prototype.'+k+' (channel ref counting)')),row.enumerable,row.writable,row.configurable)
+  }else defineDataKey(controlPrototype.value,jsString(k),member(row,(self:JsValue,args:JsValue[]):JsValue=>controlCall(self,k)),row.enumerable,row.writable,row.configurable)
  }
  // ErrnoException.prototype inherits Error.prototype; its constructor accessor returns Error.
  const errorPrototype=jsGet(jsErrorClass(),'prototype')
@@ -685,10 +766,25 @@ function realm():ChildRealm {
  return r
 }
 
+/** The module's other functions have their own identity and source; calling one stops by name. */
+const otherFunctions:JsValue[]=[]
+function otherFunction(name:string):JsValue {
+ const rows=nodeChildProcessFunctions()
+ if(otherFunctions.length===0)for(let i=0;i<rows.length;i++){
+  const row=rows[i]
+  const value=jsSourceCallable(row.name,row.length,row.text,true,true,(c:JsValue,n:JsValue,self:JsValue,args:JsValue[]):JsValue=>
+   jsFault('t2p: node:child_process.'+row.key+' is not translated yet'))
+  if(value.kind==='object'&&row.promisified!=='')defineDataKey(value.value,jsRegisteredSymbol('nodejs.util.promisify.custom'),jsSourceCallable(row.promisifiedName,0,row.promisified,true,true,
+   (c:JsValue,n:JsValue,self:JsValue,args:JsValue[]):JsValue=>jsFault('t2p: util.promisify(node:child_process.'+row.key+') is not translated yet')),true,true,true)
+  otherFunctions.push(value)
+ }
+ for(let i=0;i<rows.length;i++)if(rows[i].key===name)return otherFunctions[i]
+ return jsFault('t2p: node:child_process.'+name+' is not translated yet')
+}
 /** The admitted node:child_process exports for Electron 44.7.0 run as Node. */
 export function jsElectronNodeChildProcessBinding(name:string):JsValue {
  const r=realm()
  if(name==='spawn')return r.spawn
  if(name==='ChildProcess')return r.childProcess
- return jsFault('t2p: node:child_process.'+name+' is not translated yet')
+ return otherFunction(name)
 }

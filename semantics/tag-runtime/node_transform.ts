@@ -15,6 +15,7 @@ import {jsNodeNextTick} from './node_ticks.ts'
 import {utf8Encode} from './utf8.ts'
 import {type StreamFunction, type StreamProperty, transformFunction, duplexFunction,
  callbackFunction, prefinishFunction, members, duplexMembers, duplexStatics} from './node_transform_metadata.ts'
+import {jsNodeWritable} from './node_net_socket.ts'
 
 interface ByteState { chunks:JsValue[]; length:number; writing:boolean; writeLength:number }
 declare function weakMapNewIntrinsic<K extends object,V>():WeakMap<K,V>
@@ -184,5 +185,6 @@ export function jsInstallTransformTypes(stream:JsValue,readable:JsValue):void {
  duplex.value.proto=readable;dp.value.proto=jsGet(readable,'prototype')
  transform.value.proto=duplex;tp.value.proto=dp
  install(dp,duplexMembers,true);install(duplex,duplexStatics,true);install(tp,members,false)
+ defineData(stream.value,'Writable',jsNodeWritable(stream),true,true,true)
  defineData(stream.value,'Duplex',duplex,true,true,true);defineData(stream.value,'Transform',transform,true,true,true)
 }

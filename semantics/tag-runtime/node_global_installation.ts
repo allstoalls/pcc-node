@@ -123,6 +123,22 @@ function materialize(key:JsValue):void {
   }
 }
 
+/** typeof of a captured native global whose value is still unimplemented, or ''.
+ * A program that only tests for the global never reaches its value boundary. */
+export function jsNodePendingGlobalType(name:string):string {
+  const value=globalValue
+  if(value.kind!=='object')return ''
+  let pending=false
+  for(let i=0;i<value.value.props.length;i++) {
+    const property=value.value.props[i]
+    if(property.key.kind==='string'&&property.key.value===name)pending=property.unimplemented!==''&&!property.accessor
+  }
+  if(!pending)return ''
+  const rows=electronNodeProfile?electronNodeGlobalProperties():globalNativeProperties()
+  for(let i=0;i<rows.length;i++)if(!rows[i].symbol&&rows[i].name===name)return rows[i].valueKind
+  return ''
+}
+
 export function jsNodeInstalledGlobal():JsValue {
   if(globalValue.kind!=='undefined')return globalValue
   const prototype=newObject(jsObjectValue(objectPrototype),{kind:'ordinary'})

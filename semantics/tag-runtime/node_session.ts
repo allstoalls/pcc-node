@@ -1,7 +1,7 @@
 'use t2 static'
 // Node22 standalone source session. Native producers publish wake generations;
 // source callbacks and reference decisions remain on the caller thread.
-import { jsInstallHostSession, jsJobsAreRunning, jsFault } from './core.ts'
+import { type JsJob, jsInstallHostSession, jsJobsAreRunning, jsFault } from './core.ts'
 import { jsNodeCheckpoint, jsNodeTicksRetire } from './node_ticks.ts'
 import { jsNodeTasksReferenced, jsNodeTasksPending, jsNodeTaskTurn, jsNodeTasksRetire } from './node_tasks.ts'
 import { jsNodeFilesystemPending, jsNodeFilesystemTurn, jsNodeFilesystemRetire } from './node_filesystem_tasks.ts'
@@ -14,6 +14,9 @@ let installed = false
 let running = false
 let retired = false
 
+// Readiness sources a program installs on first use, such as native TCP streams.
+const polls: JsJob[] = []
+export function jsNodeSessionPoll(poll: JsJob): void { polls.push(poll) }
 function run(microtasksFirst: boolean): boolean {
   if (running || jsJobsAreRunning()) return false
   if (retired) { jsFault('t2p: the Node source session has already retired'); return false }
@@ -33,6 +36,7 @@ function run(microtasksFirst: boolean): boolean {
       let progressed=false
       jsNodeChildrenUpdate()
       jsNodeWatchesUpdate()
+      for (let i = 0; i < polls.length; i++) polls[i]()
       if (jsNodeTasksPending()) { jsNodeTaskTurn(); progressed=true }
       if (jsNodeFilesystemTurn()) progressed=true
       // After polling, libuv refreshes its time and serves expired timers.

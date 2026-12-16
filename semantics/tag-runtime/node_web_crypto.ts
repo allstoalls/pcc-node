@@ -4,7 +4,7 @@
 // across refills. Native entropy completes before any byte is published.
 import {type JsObject,type JsValue,jsUndefined,jsObjectValue,objectPrototype,arrayPrototype,jsHostObject,jsPartialHostObject,jsAdmitSymbolKeys,
  jsWellKnownSymbol,jsGet,jsArrayNew,jsSetIndex,jsGetIndex,jsCall,jsConstruct,jsArg,jsNumber,jsToNumber,jsString,jsToString,jsSameValue,jsThrow,
- jsTypeErrorClass,jsRangeErrorClass,jsThrowTypeError,jsSourceCallable,jsSourceHostFunction,jsFunctionPropertyBoundary,defineData,defineDataKey,defineAccessor,defineAccessorKey,jsFault,jsNativeFunctionNew,jsFunctionWithArity} from './core.ts'
+ jsTypeErrorClass,jsRangeErrorClass,jsThrowTypeError,jsSourceCallable,jsSourceHostFunction,jsFunctionPropertyBoundary,jsInstallSpeciesGetter,defineData,defineDataKey,defineAccessor,defineAccessorKey,jsFault,jsNativeFunctionNew,jsFunctionWithArity} from './core.ts'
 import {hostEntropyBytes} from './host_entropy.ts'
 import {jsNodeError} from './node_errors.ts'
 import {jsDomExceptionClass} from './dom_exception.ts'
@@ -65,6 +65,9 @@ function sizeGetter(proto:JsObject,key:string,text:string):void{
  })
  defineAccessor(proto,key,get,jsUndefined(),false)
 }
+function deferredStatic(owner:JsObject,label:string,key:string,arity:number):void{
+ defineData(owner,key,jsFunctionWithArity(key,arity,(self:JsValue,args:JsValue[]):JsValue=>jsFault('t2p: '+label+'.'+key+' is not translated yet')),false,true,true)
+}
 export function jsNodeUint8Array():JsValue{
  if(uint8.kind!=='undefined')return uint8
  const abstract=(self:JsValue,args:JsValue[]):JsValue=>jsThrowTypeError('Abstract class TypedArray not directly constructable')
@@ -75,12 +78,14 @@ export function jsNodeUint8Array():JsValue{
  if(uint8.kind!=='object'||base.kind!=='object'||root.kind!=='object'||proto.kind!=='object')return jsFault('t2p: missing typed array constructor')
  jsAdmitSymbolKeys(root,[jsWellKnownSymbol('iterator'),jsWellKnownSymbol('toStringTag'),jsWellKnownSymbol('toPrimitive')])
  jsAdmitSymbolKeys(proto,[jsWellKnownSymbol('iterator'),jsWellKnownSymbol('toStringTag'),jsWellKnownSymbol('toPrimitive')])
- jsFunctionPropertyBoundary(base,'TypedArray',['of','from'])
- jsAdmitSymbolKeys(base,[jsWellKnownSymbol('hasInstance'),jsWellKnownSymbol('toPrimitive'),jsWellKnownSymbol('toStringTag')])
  uint8.value.proto=base
  defineData(base.value,'prototype',root,false,false,false);defineData(root.value,'constructor',base,false,true,true)
  defineData(uint8.value,'prototype',proto,false,false,false);defineData(proto.value,'constructor',uint8,false,true,true)
- defineData(uint8.value,'BYTES_PER_ELEMENT',jsNumber(1),false,false,false);defineData(proto.value,'BYTES_PER_ELEMENT',jsNumber(1),false,false,false)
+ // The remaining own keys of both constructors, so their inventories are complete.
+ deferredStatic(base.value,'TypedArray','of',0);deferredStatic(base.value,'TypedArray','from',1);jsInstallSpeciesGetter(base)
+ defineData(uint8.value,'BYTES_PER_ELEMENT',jsNumber(1),false,false,false)
+ deferredStatic(uint8.value,'Uint8Array','fromBase64',1);deferredStatic(uint8.value,'Uint8Array','fromHex',1)
+ defineData(proto.value,'BYTES_PER_ELEMENT',jsNumber(1),false,false,false)
  const tag=jsSourceCallable('get [Symbol.toStringTag]',0,typedTagText,false,true,(c:JsValue,t:JsValue,self:JsValue,args:JsValue[]):JsValue=>view(self).length===0?jsUndefined():jsString('Uint8Array'))
  defineAccessorKey(root.value,jsWellKnownSymbol('toStringTag'),tag,jsUndefined(),false)
  sizeGetter(root.value,'length',typedLengthText);sizeGetter(root.value,'byteLength',typedByteLengthText);sizeGetter(root.value,'byteOffset',typedByteOffsetText)

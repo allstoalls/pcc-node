@@ -12,11 +12,14 @@
 // end handoff that net.Socket needs. pipe() and unpipe() follow readable.js,
 // with awaitDrainWriters and pipeOnDrain; its dest !== process.stdout test does
 // not create process.stdout. String chunks, other encodings, partial chunk
-// reads, unshift, wrap, async iteration, the stream operators, construct and
+// reads, unshift, wrap, the stream operators, construct and
 // AbortSignal keep named boundaries.
 import {type JsValue,type JsObject,jsUndefined,jsNull,jsString,jsNumber,jsFault,jsThrow,jsGet,jsSet,jsTypeof,jsTruthy,jsObjectNew,
  jsSourceCallable,jsHostObject,newObject,jsObjectValue,defineData,defineDataKey,defineAccessor,defineAccessorKey,jsCallSource,jsFunctionWithArity,
- jsInstanceOf,jsWellKnownSymbol,jsRegisteredSymbol,jsErrorClass,jsArg,jsIsCallable,jsSameValue,jsStrictEqual,jsBoolean} from './core.ts'
+ jsInstanceOf,jsWellKnownSymbol,jsRegisteredSymbol,jsErrorClass,jsArg,jsIsCallable,jsSameValue,jsStrictEqual,jsBoolean,jsErrorNew} from './core.ts'
+import {type JsAsyncFrame,jsAsyncAwait,jsAsyncReturn,jsAsyncThrow,jsAsyncPushCatch,jsAsyncPushFinally,jsAsyncEndFinally} from './async.ts'
+import {jsAsyncGeneratorFunction,jsAsyncGeneratorCreate,jsAsyncGeneratorYield} from './async_generator.ts'
+import {jsPromiseCapability} from './promise.ts'
 import {jsNodeError} from './node_errors.ts'
 import {type Utf8Decoder,utf8Decoder,utf8Decode} from './utf8.ts'
 import {jsNodeChunkBytes} from './node_web_crypto.ts'
@@ -122,6 +125,138 @@ function errorOrDestroy(stream:JsValue,err:JsValue):void {
  if(r.autoDestroy){jsCallSource(jsGet(stream,'destroy'),stream,[err],'destroy',true);return}
  checkError(err,r)
  emitErrorNT(stream,err)
+}
+
+// --- end-of-stream.js and readable.js's async iterator ---
+function aggregateTwoErrors(inner:JsValue,outer:JsValue):JsValue {
+ if(jsTruthy(inner)&&jsTruthy(outer)&&!jsStrictEqual(inner,outer))return boundary('async iteration with two errors (AggregateError)')
+ return jsTruthy(inner)?inner:outer
+}
+function isTrue(value:JsValue):boolean {return value.kind==='boolean'&&value.value}
+/** utils.js isWritable: null, as the original's, is false here. */
+function isWritableStream(stream:JsValue):boolean {
+ return isTrue(jsGet(stream,'writable'))&&!stateOf(stream).destroyed&&jsTypeof(jsGet(stream,'write'))==='function'&&!isTrue(jsGet(stream,'writableEnded'))
+}
+function isReadableStream(stream:JsValue):boolean {
+ const state=stateOf(stream)
+ return !state.destroyed&&jsTruthy(jsGet(stream,'readable'))&&!state.endEmitted
+}
+/** getEosOnCloseError for the readable side: an error, or null. */
+function closeError(stream:JsValue,finished:boolean):JsValue {
+ const state=stateOf(stream)
+ if(state.errored)return state.erroredValue
+ if(!finished&&!state.endEmitted&&!(state.ended&&state.length===0))
+  return jsNodeError(jsErrorClass(),'ERR_STREAM_PREMATURE_CLOSE','Premature close')
+ return jsNull()
+}
+/** eos(stream, { writable: false }, callback): callback(error or null) once; the result removes it. */
+function endOfStream(stream:JsValue,callback:(error:JsValue)=>void):()=>void {
+ const state=stateOf(stream)
+ let settled=false,finished=state.endEmitted||(state.ended&&state.length===0)
+ // willEmitClose also requires a stream without a writable side.
+ let willEmitClose=state.autoDestroy&&state.emitClose&&!state.closed&&!jsNodeHasWritableState(stream)&&jsTypeof(jsGet(stream,'write'))!=='function'
+ const settle=(error:JsValue):void=>{if(!settled){settled=true;callback(error)}}
+ const nop=jsFunctionWithArity('nop',0,(self:JsValue,args:JsValue[]):JsValue=>jsUndefined())
+ let immediate=false,result=jsNull()
+ if(state.closed){immediate=true;result=closeError(stream,finished)}
+ else if(state.errorEmitted){if(!willEmitClose){immediate=true;result=state.errored?state.erroredValue:jsNull()}}
+ else if((!willEmitClose||isWritableStream(stream))&&(finished||!isReadableStream(stream))){immediate=true;result=state.errored?state.erroredValue:jsNull()}
+ if(immediate){
+  jsCallSource(jsGet(stream,'on'),stream,[jsString('error'),nop],'on',true)
+  jsNodeNextTick(():void=>settle(result))
+  return ():void=>{settled=true;jsCallSource(jsGet(stream,'removeListener'),stream,[jsString('error'),nop],'removeListener',true)}
+ }
+ const onend=jsFunctionWithArity('onend',0,(self:JsValue,args:JsValue[]):JsValue=>{
+  finished=true
+  if(jsTruthy(jsGet(stream,'destroyed')))willEmitClose=false
+  if(!(willEmitClose&&!jsTruthy(jsGet(stream,'writable'))))settle(jsNull())
+  return jsUndefined()
+ })
+ const onfinish=jsFunctionWithArity('onfinish',0,(self:JsValue,args:JsValue[]):JsValue=>{
+  if(jsTruthy(jsGet(stream,'destroyed')))willEmitClose=false
+  if(!willEmitClose&&finished)settle(jsNull())
+  return jsUndefined()
+ })
+ const onerror=jsFunctionWithArity('onerror',1,(self:JsValue,args:JsValue[]):JsValue=>{settle(jsArg(args,0));return jsUndefined()})
+ const onclose=jsFunctionWithArity('onclose',0,(self:JsValue,args:JsValue[]):JsValue=>{settle(closeError(stream,finished));return jsUndefined()})
+ const names=['aborted','end','finish','error','close'],handlers=[onclose,onend,onfinish,onerror,onclose]
+ // Not every stream emits 'close' after 'aborted'.
+ const first=!willEmitClose&&jsTypeof(jsGet(stream,'aborted'))==='boolean'?0:1
+ for(let i=first;i<names.length;i++)jsCallSource(jsGet(stream,'on'),stream,[jsString(names[i]),handlers[i]],'on',true)
+ return ():void=>{
+  settled=true
+  for(let i=0;i<names.length;i++)jsCallSource(jsGet(stream,'removeListener'),stream,[jsString(names[i]),handlers[i]],'removeListener',true)
+ }
+}
+/** destroy.js destroyer(stream, null). */
+function destroyer(stream:JsValue):void {
+ const state=stateOf(stream)
+ if(state.destroyed)return
+ let err=jsNull()
+ if(isReadableStream(stream)||isWritableStream(stream)){
+  const abort=jsErrorNew(jsErrorClass(),'The operation was aborted')
+  jsSet(abort,'code',jsString('ABORT_ERR'))
+  jsSet(abort,'name',jsString('AbortError'))
+  err=abort
+ }
+ // isServerRequest: an IncomingMessage gives its socket back first.
+ if(jsTypeof(jsGet(stream,'_consuming'))==='boolean'&&jsTypeof(jsGet(stream,'_dumped'))==='boolean')jsSet(stream,'socket',jsNull())
+ jsCallSource(jsGet(stream,'destroy'),stream,[err],'destroy',true)
+}
+interface Iteration {stream:JsValue;options:JsValue;waiting:JsValue;error:JsValue;next:JsValue;cleanup:()=>void}
+function wakeIteration(i:Iteration):void {
+ const resolve=i.waiting
+ i.waiting=jsUndefined()
+ if(resolve.kind!=='undefined')jsCallSource(resolve,jsUndefined(),[],'callback',true)
+}
+function finishIteration(i:Iteration,frame:JsAsyncFrame):void {
+ const stream=i.stream,options=i.options
+ const halfOpen=i.error.kind==='null'&&isTrue(jsGet(stream,'allowHalfOpen'))&&isTrue(jsGet(stream,'writable'))&&!isTrue(jsGet(stream,'writableEnded'))
+ const keep=options.kind==='object'&&jsSameValue(jsGet(options,'destroyOnReturn'),jsBoolean(false))
+ if((jsTruthy(i.error)||!keep)&&(i.error.kind==='undefined'||stateOf(stream).autoDestroy)&&!halfOpen)destroyer(stream)
+ else{
+  jsCallSource(jsGet(stream,'off'),stream,[jsString('readable'),i.next],'off',true)
+  const cleanup=i.cleanup
+  cleanup()
+ }
+ jsAsyncEndFinally(frame)
+}
+function iterate(i:Iteration,frame:JsAsyncFrame):void {
+ const stream=i.stream
+ const chunk=jsTruthy(jsGet(stream,'destroyed'))?jsNull():jsCallSource(jsGet(stream,'read'),stream,[],'read',true)
+ if(chunk.kind!=='null'){
+  jsAsyncAwait(frame,chunk,(yielded:JsAsyncFrame):void=>jsAsyncGeneratorYield(yielded,yielded.value,(resumed:JsAsyncFrame):void=>iterate(i,resumed)))
+  return
+ }
+ if(jsTruthy(i.error)){jsAsyncThrow(frame,i.error);return}
+ if(i.error.kind==='null'){jsAsyncReturn(frame,jsUndefined());return}
+ const wait=jsPromiseCapability()
+ i.waiting=wait.resolve
+ jsAsyncAwait(frame,wait.promise,(resumed:JsAsyncFrame):void=>iterate(i,resumed))
+}
+function beginIteration(i:Iteration,frame:JsAsyncFrame):void {
+ const stream=i.stream
+ // next is the 'readable' listener (this === stream) and each wait's executor.
+ i.next=jsFunctionWithArity('next',1,(self:JsValue,args:JsValue[]):JsValue=>{
+  if(jsStrictEqual(self,stream))wakeIteration(i)
+  else i.waiting=jsArg(args,0)
+  return jsUndefined()
+ })
+ jsCallSource(jsGet(stream,'on'),stream,[jsString('readable'),i.next],'on',true)
+ i.cleanup=endOfStream(stream,(err:JsValue):void=>{i.error=jsTruthy(err)?aggregateTwoErrors(i.error,err):jsNull();wakeIteration(i)})
+ jsAsyncPushFinally(frame,(left:JsAsyncFrame):void=>finishIteration(i,left))
+ jsAsyncPushCatch(frame,(caught:JsAsyncFrame):void=>{i.error=aggregateTwoErrors(i.error,caught.value);jsAsyncThrow(caught,i.error)})
+ frame.state=(entered:JsAsyncFrame):void=>iterate(i,entered)
+}
+/** async function* createAsyncIterator(stream, options), as its suspended frames. */
+function asyncIterator(stream:JsValue,options:JsValue):JsValue {
+ if(!hasState(stream)||jsTypeof(jsGet(stream,'read'))!=='function')return boundary('async iteration of a legacy stream (Readable.wrap)')
+ const i:Iteration={stream,options,waiting:jsUndefined(),error:jsUndefined(),next:jsUndefined(),cleanup:():void=>{}}
+ const callee=jsAsyncGeneratorFunction('createAsyncIterator',2,'',(self:JsValue,receiver:JsValue,args:JsValue[]):JsValue=>
+  jsAsyncGeneratorCreate(self,receiver,args,(frame:JsAsyncFrame):void=>beginIteration(i,frame)))
+ const iterator=jsCallSource(callee,jsUndefined(),[stream,options],'createAsyncIterator',true)
+ jsSet(iterator,'stream',stream)
+ return iterator
 }
 
 // --- readable.js ---
@@ -664,6 +799,12 @@ function installMember(r:StreamRealm,proto:JsObject,row:NodeStreamMember):void {
  else if(k==='removeAllListeners')call=(self:JsValue,args:JsValue[]):JsValue=>removeAllListeners(r,self,args)
  else if(k==='resume')call=(self:JsValue,args:JsValue[]):JsValue=>resume(self)
  else if(k==='pause')call=(self:JsValue,args:JsValue[]):JsValue=>pause(self)
+ else if(k==='@@Symbol.asyncIterator')call=(self:JsValue,args:JsValue[]):JsValue=>asyncIterator(self,jsUndefined())
+ else if(k==='iterator')call=(self:JsValue,args:JsValue[]):JsValue=>{
+  const options=jsArg(args,0)
+  if(options.kind!=='undefined'&&options.kind!=='object')return boundary('iterator options validation')
+  return asyncIterator(self,options)
+ }
  else if(k==='@@nodejs.rejection')call=(self:JsValue,args:JsValue[]):JsValue=>jsCallSource(jsGet(self,'destroy'),self,[jsArg(args,0)],'destroy',true)
  // addListener and off share their originals' function objects.
  if(k==='addListener'){defineDataKey(proto,key,jsGet(jsObjectValue(proto),'on'),row.enumerable,true,row.configurable);return}

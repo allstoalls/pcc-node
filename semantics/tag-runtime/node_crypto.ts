@@ -6,15 +6,18 @@
 // handle under the module's private Symbol(kHandle), a `{[kFinalized]: false}`
 // state under Symbol(kState), then runs LazyTransform, which sets `_options`.
 // Electron's BoringSSL accepts exactly the sha256 names listed in SHA256_NAMES
-// for that digest; other algorithms, Buffer data/output, XOF lengths, streams
-// and randomBytes (which returns a Buffer) stop at named boundaries.
+// for that digest; other algorithms, Buffer data/output, XOF lengths and streams
+// stop at named boundaries.
 import {type JsValue,type JsObject,jsUndefined,jsNull,jsString,jsBoolean,jsArg,jsGet,jsGetKey,jsSetKey,jsThrow,jsFault,
  jsTruthy,jsTypeof,jsToString,jsConstruct,jsErrorClass,jsTypeErrorClass,jsSourceCallable,jsHostObject,jsObjectNew,
  defineData,defineDataKey,jsSymbolDescribed,jsStrictEqual,jsRangeErrorClass,jsNumber,jsObjectValue,newObject,
  jsFunctionWithArity,objectPrototype} from './core.ts'
 import {jsElectronNodeRandomUUID} from './electron_node_uuid.ts'
 import {hostEntropyBytes} from './host_entropy.ts'
-import {jsNodeError,jsNodeReceived,jsNodeRangeReceived} from './node_errors.ts'
+import {jsNodeError,jsNodeNativeError,jsNodeReceived,jsNodeRangeReceived} from './node_errors.ts'
+import {jsNodeIsByteView,jsNodeChunkBytes} from './node_web_crypto.ts'
+import {jsNodeFileBuffer} from './node_buffer_boundary.ts'
+import {nodeRandomFillSyncCallable} from './node_http_metadata.ts'
 import {encodingName} from './node_fs_options.ts'
 import {utf8Encode} from './utf8.ts'
 import {type NodeCryptoMethod,nodeCryptoMethods} from './node_crypto_metadata.ts'
@@ -32,47 +35,15 @@ declare function weakMapSetIntrinsic<K extends object,V>(map:WeakMap<K,V>,key:K,
 declare function weakMapHasIntrinsic<K extends object,V>(map:WeakMap<K,V>,key:K):boolean
 declare function weakMapGetIntrinsic<K extends object,V>(map:WeakMap<K,V>,key:K,fallback:V):V
 
-// randomBytes(size) without a callback (lowered bar of 2026-11-23): a Buffer
-// with fresh entropy whose length and toString('hex') follow Node 24.21, as
-// dsh-atomic-write's temporary names need; other Buffer behaviour stops by name.
-const bufferBytes:WeakMap<JsObject,number[]>=weakMapNewIntrinsic()
-const missingBytes:number[]=[]
-let bufferPrototype:JsValue=jsUndefined()
-const BUFFER_HEX:string[]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
-function bufferToString(self:JsValue,args:JsValue[]):JsValue {
- if(self.kind!=='object'||!weakMapHasIntrinsic(bufferBytes,self.value))return jsFault('t2p: Buffer.prototype.toString on a value that is not a translated Buffer')
- const encoding=jsArg(args,0)
- if(!(encoding.kind==='string'&&encoding.value==='hex'))return jsFault('t2p: Buffer.prototype.toString supports only hex under the lowered bar')
- if(jsArg(args,1).kind!=='undefined'||jsArg(args,2).kind!=='undefined')return jsFault('t2p: Buffer.prototype.toString with a range needs the original Buffer protocol')
- const bytes=weakMapGetIntrinsic(bufferBytes,self.value,missingBytes)
- let text=''
- for(let i=0;i<bytes.length;i++){const b=bytes[i];const low=b%16;text+=BUFFER_HEX[(b-low)/16]+BUFFER_HEX[low]}
- return jsString(text)
-}
-function fastBuffer(bytes:number[]):JsValue {
- if(bufferPrototype.kind==='undefined'){
-  const prototype=jsObjectNew()
-  if(prototype.kind==='object'){
-   defineData(prototype.value,'toString',jsFunctionWithArity('toString',3,bufferToString),false,true,true)
-   prototype.value.propertyBoundary='node:buffer Buffer.prototype (lowered bar: only toString(hex) and length)'
-  }
-  bufferPrototype=prototype
- }
- const value=jsObjectValue(newObject(bufferPrototype,{kind:'ordinary'}))
- if(value.kind==='object'){
-  weakMapSetIntrinsic(bufferBytes,value.value,bytes)
-  defineData(value.value,'length',jsNumber(bytes.length),false,false,false)
- }
- return value
-}
+// randomBytes(size) without a callback returns the module's one Buffer class over fresh entropy.
 function randomBytesCall(self:JsValue,args:JsValue[]):JsValue {
  const size=jsArg(args,0)
  if(jsArg(args,1).kind!=='undefined')return jsFault('t2p: node:crypto randomBytes with a callback needs the original Buffer protocol')
  if(size.kind!=='number')return jsThrow(jsNodeError(jsTypeErrorClass(),'ERR_INVALID_ARG_TYPE','The "size" argument must be of type number. Received '+jsNodeReceived(size)))
- if(size.value!==size.value||size.value%1!==0||size.value<0||size.value>2147483647)
-  return jsThrow(jsNodeError(jsRangeErrorClass(),'ERR_OUT_OF_RANGE','The value of "size" is out of range. It must be >= 0 && <= 2147483647. Received '+jsNodeReceived(size)))
+ if(size.value!==size.value||size.value<0||size.value>2147483647)
+  return jsThrow(jsNodeError(jsRangeErrorClass(),'ERR_OUT_OF_RANGE','The value of "size" is out of range. It must be >= 0 && <= 2147483647. Received '+jsNodeRangeReceived(size.value)))
  if(size.value>4096)return jsFault('t2p: node:crypto randomBytes beyond 4096 bytes needs the native entropy pool')
- return fastBuffer(hostEntropyBytes(size.value))
+ return jsNodeFileBuffer(hostEntropyBytes(size.value-size.value%1))
 }
 
 // internal/crypto/random uses an unsigned six-byte draw and discards the
@@ -352,8 +323,33 @@ function realm():CryptoRealm {
  r.randomInt=sourceMethod('randomInt',randomIntCall)
  return r
 }
+/** timingSafeEqual is a native function: no name, length 0, every byte compared. */
+function timingSafeEqual(self:JsValue,args:JsValue[]):JsValue {
+ const sides:number[][]=[]
+ for(let i=0;i<2;i++){
+  const value=jsArg(args,i)
+  if(value.kind==='object'&&!jsNodeIsByteView(value))return jsFault('t2p: node:crypto timingSafeEqual needs the original ArrayBuffer and TypedArray protocol')
+  if(value.kind!=='object')return jsThrow(jsNodeNativeError(jsTypeErrorClass(),'ERR_INVALID_ARG_TYPE',
+   'The "buf'+jsToString(jsNumber(i+1))+'" argument must be an instance of ArrayBuffer, Buffer, TypedArray, or DataView.'))
+  sides.push(jsNodeChunkBytes(value))
+ }
+ if(sides[0].length!==sides[1].length)
+  return jsThrow(jsNodeNativeError(jsRangeErrorClass(),'ERR_CRYPTO_TIMING_SAFE_EQUAL_LENGTH','Input buffers must have the same byte length'))
+ let difference=0
+ for(let i=0;i<sides[0].length;i++)difference=wordOrIntrinsic(difference,wordXorIntrinsic(sides[0][i],sides[1][i]))
+ return jsBoolean(difference===0)
+}
+let timingSafeEqualValue:JsValue=jsUndefined()
 export function jsElectronNodeCryptoBinding(name:string):JsValue {
  const r=realm()
+ if(name==='randomFillSync'){
+  const m=nodeRandomFillSyncCallable
+  return jsSourceCallable(m.name,m.length,m.text,true,true,(c:JsValue,t:JsValue,s:JsValue,args:JsValue[]):JsValue=>jsFault('t2p: node:crypto randomFillSync is not translated yet'))
+ }
+ if(name==='timingSafeEqual'){
+  if(timingSafeEqualValue.kind==='undefined')timingSafeEqualValue=jsFunctionWithArity('',0,timingSafeEqual)
+  return timingSafeEqualValue
+ }
  if(name==='createHash')return r.createHash
  if(name==='randomBytes')return r.randomBytes
  if(name==='randomInt')return r.randomInt
@@ -364,7 +360,7 @@ export function jsElectronNodeCryptoBinding(name:string):JsValue {
 let cryptoModule: JsValue = jsUndefined()
 export function jsElectronNodeCryptoModule(): JsValue {
   if (cryptoModule.kind === 'undefined') {
-    const names = ['hash', 'createHash', 'randomBytes', 'randomInt', 'randomUUID']
+    const names = ['hash', 'createHash', 'randomBytes', 'randomInt', 'randomUUID', 'timingSafeEqual', 'randomFillSync']
     const value = jsHostObject(jsObjectValue(objectPrototype), 'node:crypto', names, false)
     if (value.kind !== 'object') return value
     for (let i = 0; i < names.length; i++)

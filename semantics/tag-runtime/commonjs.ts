@@ -1,14 +1,22 @@
 'use t2 static'
-import {jsNodeStream} from './node_readable.ts'
+import {jsNodeStream, jsNodeReadable} from './node_readable.ts'
 import {jsNodeUtilIsPromise} from './node_util.ts'
 import {jsNodeAsyncResourceClass, jsNodeCurrentResourceFunction} from './node_async_resource.ts'
 import {jsNodeAsyncLocalStorageExport} from './node_async_local_storage.ts'
 import {asyncHooksModuleKeys} from './node_async_resource_metadata.ts'
 import {http2ModuleKeys, http2ConnectText, http2Constants} from './node_http2_metadata.ts'
+import {nodeHttpStatuses, nodeHttpMethods, nodeHttpsModuleKeys, nodeFsModuleKeys, nodeTtyModuleKeys, nodeUtilModuleKeys, nodeZlibModuleKeys, nodeZlibConstants, nodeIsUint8ArrayCallable,
+  nodeFsReadStreamCallable, nodeTtyIsattyCallable} from './node_http_metadata.ts'
+import {jsElectronNodeFsSyncBinding} from './node_fs_sync.ts'
+import {hostStdoutIsTerminal, hostStderrIsTerminal} from './host_process.ts'
+import {jsHttpMessageClass} from './node_http_message.ts'
+import {jsHttpServerClass, jsHttpCreateServer} from './node_http_server.ts'
+import {jsNetServerClass, jsNetCreateServer} from './node_net_server.ts'
 import {requireDefaultNodeHooks} from './node_module_hooks.ts'
 import {nodeDeployedFile} from './node_module_location.ts'
 import {posixDirname} from './posix_path.ts'
-import { jsAdmitSymbolKeys, jsWellKnownSymbol, jsSymbolText, jsSymbolDescribed, jsClassNew, jsErrorClass, jsErrorNew, jsDefineMethod, jsDefineAccessor, ordinaryInstanceOf } from './core.ts'
+import { jsNodeIsByteView } from './node_web_crypto.ts'
+import { jsAdmitSymbolKeys, jsDeferredProperty, jsWellKnownSymbol, jsSymbolText, jsSymbolDescribed, jsClassNew, jsErrorClass, jsErrorNew, jsDefineMethod, jsDefineAccessor, ordinaryInstanceOf } from './core.ts'
 // CommonJS load/cache frames, independent of source-wrapper admission. TAG
 // supplies original bodies and module-specific require functions. No source
 // text is evaluated here; the callbacks compile through the shared frontend.
@@ -17,7 +25,7 @@ import {
   defineData, jsHostObject, jsNativeFunctionNew, jsSourceCallable, jsPartialHostObject, jsDefine, jsGet, jsSet, jsBoolean,
   jsTruthy, jsIsCallable, jsFault, jsThrow, jsThrowTypeError, jsFunctionWithArity, jsString, jsToString, jsNumber, jsNull,
   jsSourceHostFunction, jsFunctionPropertyBoundary, jsArg, jsTypeErrorClass, defineAccessor,
-  jsCallMethod, jsArrayGlobal, jsReflectGlobal, jsGetIndex, jsSameValue, jsPrimordialGetPrototypeOf,
+  jsCallMethod, jsArrayNew, jsArrayGlobal, jsReflectGlobal, jsGetIndex, jsSameValue, jsPrimordialGetPrototypeOf,
 } from './core.ts'
 import { jsNodeError, jsNodeNativeError, jsNodeReceived } from './node_errors.ts'
 import {
@@ -238,13 +246,19 @@ export function jsCommonJsUnresolved(specifier: string): JsValue {
   return jsFault(`t2p: CommonJS require target is outside the captured request graph: ${specifier}`)
 }
 
-/** Retain the presence and flags of unimplemented native exports. A value
- * read reaches its named boundary, and ordinary writable data can be replaced. */
-function deferredProperty(object: JsValue, key: string, label: string, accessor: boolean, enumerable: boolean): void {
-  if (object.kind !== 'object') return
-  const empty = jsUndefined()
-  object.value.props.push({ key: jsString(key), value: empty, getter: empty, setter: empty,
-    accessor, enumerable, writable: !accessor, configurable: true, unimplemented: label })
+/** An optional package the locked installation does not contain. The require stack
+ * in message, stack and requireStack names deployed files, so each stops by name. */
+export function jsCommonJsNotFound(specifier: string): JsValue {
+  const error = jsErrorNew(jsErrorClass(), `Cannot find module '${specifier}'`)
+  if (error.kind !== 'object') return error
+  const label = 'the require stack of missing CommonJS module ' + specifier
+  for (let i = 0; i < error.value.props.length; i++) {
+    const p = error.value.props[i]
+    if (p.key.kind === 'string' && (p.key.value === 'stack' || p.key.value === 'message')) p.unimplemented = label
+  }
+  defineData(error.value, 'code', jsString('MODULE_NOT_FOUND'), true, true, true)
+  jsDeferredProperty(error, 'requireStack', label, false, true)
+  return jsThrow(error)
 }
 
 let assertModuleValue: JsValue = jsUndefined()
@@ -290,12 +304,12 @@ export function jsElectronNodeAssertModule(): JsValue {
       jsString(jsToString(jsGet(self, 'name')) + ' [' + jsToString(jsGet(self, 'code')) + ']: ' + jsToString(jsGet(self, 'message')))))
     const value = jsFunctionWithArity('ok', 0, (self: JsValue, args: JsValue[]): JsValue => assertFailure(args, prototype))
     jsDefine(value, 'AssertionError', assertion)
-    deferredProperty(value, 'CallTracker', 'node:assert.CallTracker', false, true)
+    jsDeferredProperty(value, 'CallTracker', 'node:assert.CallTracker', false, true)
     jsDefine(value, 'ok', value)
     const others = ['fail', 'equal', 'notEqual', 'deepEqual', 'notDeepEqual', 'deepStrictEqual',
       'notDeepStrictEqual', 'strictEqual', 'notStrictEqual', 'partialDeepStrictEqual', 'match',
       'doesNotMatch', 'throws', 'rejects', 'doesNotThrow', 'doesNotReject', 'ifError', 'strict', 'Assert']
-    for (let i = 0; i < others.length; i++) deferredProperty(value, others[i], 'node:assert.' + others[i], false, true)
+    for (let i = 0; i < others.length; i++) jsDeferredProperty(value, others[i], 'node:assert.' + others[i], false, true)
     assertModuleValue = value
   }
   return assertModuleValue
@@ -390,7 +404,9 @@ export function jsElectronNodeNetModule(): JsValue {
           if (netIPv4(jsToString(input))) return jsNumber(4)
           return jsNumber(netIPv6(jsToString(input)) ? 6 : 0)
         }))
-      } else deferredProperty(value, key, 'node:net.' + key, key === 'BlockList' || key === 'SocketAddress', true)
+      } else if (key === 'createServer') jsDefine(value, key, jsNetCreateServer())
+      else if (key === 'Server') jsDefine(value, key, jsNetServerClass())
+      else jsDeferredProperty(value, key, 'node:net.' + key, key === 'BlockList' || key === 'SocketAddress', true)
     }
     nodeNetValue = value
   }
@@ -410,7 +426,18 @@ export function jsElectronNodeHttpModule(): JsValue {
       if (key === 'maxHeaderSize') {
         const get = jsFunctionWithArity('get', 0, (self: JsValue, args: JsValue[]): JsValue => jsNumber(16384))
         jsDefineAccessor(value, key, get, jsUndefined(), true)
-      } else deferredProperty(value, key, 'node:http.' + key,
+      } else if (key === 'createServer') jsDefine(value, key, jsHttpCreateServer())
+      else if (key === 'Server') jsDefine(value, key, jsHttpServerClass())
+      else if (key === 'IncomingMessage' || key === 'OutgoingMessage' || key === 'ServerResponse') jsDefine(value, key, jsHttpMessageClass(key))
+      else if (key === 'STATUS_CODES') {
+        const codes = jsObjectNew(), rows = nodeHttpStatuses()
+        for (let k = 0; k < rows.length; k++) jsDefine(codes, jsToString(jsNumber(rows[k].code)), jsString(rows[k].text))
+        jsDefine(value, key, codes)
+      } else if (key === 'METHODS') {
+        const methods: JsValue[] = []
+        for (let k = 0; k < nodeHttpMethods.length; k++) methods.push(jsString(nodeHttpMethods[k]))
+        jsDefine(value, key, jsArrayNew(methods))
+      } else jsDeferredProperty(value, key, 'node:http.' + key,
         key === 'globalAgent' || key === 'WebSocket' || key === 'CloseEvent' || key === 'MessageEvent', true)
     }
     nodeHttpValue = value
@@ -418,9 +445,94 @@ export function jsElectronNodeHttpModule(): JsValue {
   return nodeHttpValue
 }
 
+let nodeHttpsValue: JsValue = jsUndefined()
+/** node:https: every member needs the native TLS server or the client Agent. */
+export function jsElectronNodeHttpsModule(): JsValue {
+  if (nodeHttpsValue.kind === 'undefined') {
+    const value = jsObjectNew()
+    for (let i = 0; i < nodeHttpsModuleKeys.length; i++) {
+      const key = nodeHttpsModuleKeys[i]
+      jsDeferredProperty(value, key, 'node:https.' + key, key === 'globalAgent', true)
+    }
+    nodeHttpsValue = value
+  }
+  return nodeHttpsValue
+}
+
+/** A named ES import of node:http, node:https or node:net reads the builtin's own export. */
+export function jsElectronNodeNetworkBinding(module: string, name: string): JsValue {
+  if (module === 'http') return jsGet(jsElectronNodeHttpModule(), name)
+  if (module === 'https') return jsGet(jsElectronNodeHttpsModule(), name)
+  if (module === 'net') return jsGet(jsElectronNodeNetModule(), name)
+  return jsFault('t2p: node:' + module + ' is not translated yet')
+}
+
+let nodeFsValue: JsValue = jsUndefined(), fsReadStream: JsValue = jsUndefined()
+/** fs.ReadStream, a Readable subclass other streams are tested against. */
+function readStreamClass(): JsValue {
+  if (fsReadStream.kind === 'undefined') {
+    const m = nodeFsReadStreamCallable
+    const value = jsSourceCallable(m.name, m.length, m.text, true, true,
+      (callee: JsValue, newTarget: JsValue, self: JsValue, args: JsValue[]): JsValue => jsFault('t2p: node:fs ReadStream construction is not translated yet'))
+    const prototype = jsGet(value, 'prototype'), readable = jsNodeReadable()
+    if (value.kind !== 'object' || prototype.kind !== 'object') return jsFault('t2p: missing node:fs ReadStream storage')
+    value.value.proto = readable
+    prototype.value.proto = jsGet(readable, 'prototype')
+    prototype.value.propertyBoundary = 'node:fs ReadStream.prototype'
+    fsReadStream = value
+  }
+  return fsReadStream
+}
+/** node:fs as a CommonJS value. Members without their own runtime are named boundaries. */
+export function jsElectronNodeFsModule(): JsValue {
+  if (nodeFsValue.kind === 'undefined') {
+    const value = jsObjectNew()
+    const ready = ['existsSync', 'mkdirSync', 'readFileSync', 'readdirSync', 'statSync', 'writeFileSync']
+    for (let i = 0; i < nodeFsModuleKeys.length; i++) {
+      const key = nodeFsModuleKeys[i]
+      let bound = false
+      for (let k = 0; k < ready.length; k++) if (ready[k] === key) bound = true
+      if (bound) jsDefine(value, key, jsElectronNodeFsSyncBinding(key))
+      else if (key === 'ReadStream') {
+        const get = jsFunctionWithArity('get ReadStream', 0, (self: JsValue, args: JsValue[]): JsValue => readStreamClass())
+        const set = jsFunctionWithArity('set ReadStream', 1, (self: JsValue, args: JsValue[]): JsValue => { fsReadStream = jsArg(args, 0); return jsUndefined() })
+        jsDefineAccessor(value, key, get, set, true)
+      } else jsDeferredProperty(value, key, 'node:fs.' + key, key === 'WriteStream' || key === 'FileReadStream' ||
+        key === 'FileWriteStream' || key === 'Utf8Stream' || key === 'promises', true)
+    }
+    nodeFsValue = value
+  }
+  return nodeFsValue
+}
+
+let nodeTtyValue: JsValue = jsUndefined()
+/** node:tty: isatty for the standard output descriptors; the streams are boundaries. */
+export function jsElectronNodeTtyModule(): JsValue {
+  if (nodeTtyValue.kind === 'undefined') {
+    const value = jsObjectNew()
+    for (let i = 0; i < nodeTtyModuleKeys.length; i++) {
+      const key = nodeTtyModuleKeys[i]
+      if (key === 'isatty') {
+        const m = nodeTtyIsattyCallable
+        jsDefine(value, key, jsSourceCallable(m.name, m.length, m.text, true, true, (callee: JsValue, newTarget: JsValue, self: JsValue, args: JsValue[]): JsValue => {
+          const fd = jsArg(args, 0)
+          // Number.isInteger and uv_guess_handle's int range.
+          if (fd.kind !== 'number' || fd.value % 1 !== 0 || fd.value < 0 || fd.value > 2147483647) return jsBoolean(false)
+          if (fd.value === 1) return jsBoolean(hostStdoutIsTerminal())
+          if (fd.value === 2) return jsBoolean(hostStderrIsTerminal())
+          return jsFault('t2p: tty.isatty for a descriptor other than 1 and 2 is not translated yet')
+        }))
+      } else jsDeferredProperty(value, key, 'node:tty.' + key, false, true)
+    }
+    nodeTtyValue = value
+  }
+  return nodeTtyValue
+}
+
 let nodeUtilValue:JsValue=jsUndefined()
 /** Electron Node node:util surface used by undici: debuglog. With NODE_DEBUG
- * unset the returned logger is a no-op, which is the Host's configuration. */
+ * unset the returned logger is a no-op, which is the Host's configuration.
+ * Members without their own runtime are named boundaries. */
 export function jsElectronNodeUtilModule():JsValue{
   if(nodeUtilValue.kind==='undefined'){
     const value=jsObjectNew()
@@ -429,8 +541,12 @@ export function jsElectronNodeUtilModule():JsValue{
       const section=args.length>0&&args[0].kind==='string'?args[0].value:''
       return jsFunctionWithArity('logger',0,(inner:JsValue,innerArgs:JsValue[]):JsValue=>jsUndefined())
     })
-    jsSet(value,'debuglog',debuglog)
-    jsSet(value,'types',jsElectronNodeUtilTypesModule())
+    for(let i=0;i<nodeUtilModuleKeys.length;i++){
+      const key=nodeUtilModuleKeys[i]
+      if(key==='debuglog')jsDefine(value,key,debuglog)
+      else if(key==='types')jsDefine(value,key,jsElectronNodeUtilTypesModule())
+      else jsDeferredProperty(value,key,'node:util.'+key,key==='aborted'||key==='transferableAbortSignal'||key==='transferableAbortController',true)
+    }
     nodeUtilValue=value
   }
   return nodeUtilValue
@@ -537,20 +653,29 @@ export function jsElectronNodeDnsModule():JsValue{
 
 let nodeZlibValue: JsValue = jsUndefined()
 
-/** undici stores the native factories by content encoding at module load.
- * Invoking a factory needs its native codec and Transform stream. */
+/** node:zlib. Packages test for factories, read constants and store factories at
+ * load; invoking one needs its native codec and Transform stream. */
 export function jsElectronNodeZlibModule(): JsValue {
   if (nodeZlibValue.kind === 'undefined') {
-    const names = ['createInflate', 'createGunzip', 'createBrotliDecompress', 'createZstdDecompress']
-    const value = jsHostObject(jsObjectValue(objectPrototype), 'node:zlib', names, false)
-    if (value.kind !== 'object') return value
+    const value = jsObjectNew(), constants = jsObjectNew()
+    if (value.kind !== 'object' || constants.kind !== 'object') return jsFault('t2p: missing node:zlib storage')
+    constants.value.proto = jsNull()
     const source = 'function(options) {\n      return new ctor(options);\n    }'
-    for (let i = 0; i < names.length; i++) {
-      const name = names[i]
-      const factory = jsSourceCallable(name, 1, source, true, true,
+    const rows = nodeZlibConstants()
+    for (let i = 0; i < rows.length; i++) {
+      defineData(constants.value, rows[i].key, jsNumber(rows[i].value), true, false, false)
+      if (rows[i].own) defineData(value.value, rows[i].key, jsNumber(rows[i].value), false, false, false)
+    }
+    for (let i = 0; i < nodeZlibModuleKeys.length; i++) {
+      const key = nodeZlibModuleKeys[i]
+      const units = utf16UnitsIntrinsic(key)
+      // create<Codec>: the only keys that start with "create".
+      const factory = units.length > 6 && units[0] === 99 && units[1] === 114 && units[2] === 101 && units[3] === 97 && units[4] === 116 && units[5] === 101
+      if (factory) defineData(value.value, key, jsSourceCallable(key, 1, source, true, true,
         (callee: JsValue, newTarget: JsValue, self: JsValue, args: JsValue[]): JsValue =>
-          jsFault('t2p: node:zlib.' + name + ' needs the native decompression stream provider'))
-      defineData(value.value, name, factory, true, false, true)
+          jsFault('t2p: node:zlib.' + key + ' needs the native compression stream provider')), true, false, true)
+      else if (key === 'constants') defineData(value.value, key, constants, true, false, false)
+      else jsDeferredProperty(value, key, 'node:zlib.' + key, false, true)
     }
     nodeZlibValue = value
   }
@@ -567,7 +692,7 @@ export function jsElectronNodeAsyncHooksModule(): JsValue {
     if (name === 'AsyncResource') jsDefine(value, name, jsNodeAsyncResourceClass())
     else if (name === 'executionAsyncResource') jsDefine(value, name, jsNodeCurrentResourceFunction())
     else if (name === 'AsyncLocalStorage' && value.kind === 'object') defineAccessor(value.value, name, jsNodeAsyncLocalStorageExport(), jsUndefined(), true)
-    else deferredProperty(value, name, 'node:async_hooks.' + name, false, true)
+    else jsDeferredProperty(value, name, 'node:async_hooks.' + name, false, true)
   }
   nodeAsyncHooksValue = value
   return value
@@ -599,7 +724,7 @@ export function jsElectronNodeHttp2Module(): JsValue {
           jsFault('t2p: node:http2.connect needs the native HTTP/2 session provider'))
       jsDefine(moduleValue, name, connect)
     } else if (name === 'sensitiveHeaders') jsDefine(moduleValue, name, jsSymbolDescribed('sensitiveHeaders'))
-    else deferredProperty(moduleValue, name, 'node:http2.' + name, false, true)
+    else jsDeferredProperty(moduleValue, name, 'node:http2.' + name, false, true)
   }
   nodeHttp2Value = moduleValue
   return moduleValue
@@ -613,7 +738,7 @@ let nodeUtilTypesValue: JsValue = jsUndefined()
  * names itself an ArrayBuffer. */
 export function jsElectronNodeUtilTypesModule(): JsValue {
   if (nodeUtilTypesValue.kind === 'undefined') {
-    const value = jsHostObject(jsObjectValue(objectPrototype), 'node:util/types', ['isArrayBuffer', 'isPromise'], false)
+    const value = jsHostObject(jsObjectValue(objectPrototype), 'node:util/types', ['isArrayBuffer', 'isPromise', 'isUint8Array'], false)
     if (value.kind !== 'object') return value
     const classify = (callee: JsValue, newTarget: JsValue, self: JsValue, args: JsValue[]): JsValue => {
       const input = jsArg(args, 0)
@@ -625,6 +750,9 @@ export function jsElectronNodeUtilTypesModule(): JsValue {
     const isArrayBuffer = jsSourceCallable('', 0, 'function () { [native code] }', false, true, classify)
     defineData(value.value, 'isArrayBuffer', isArrayBuffer, true, true, true)
     defineData(value.value, 'isPromise', jsNodeUtilIsPromise(), true, true, true)
+    const typed = nodeIsUint8ArrayCallable
+    defineData(value.value, 'isUint8Array', jsSourceCallable(typed.name, typed.length, typed.text, true, true,
+      (callee: JsValue, newTarget: JsValue, self: JsValue, args: JsValue[]): JsValue => jsBoolean(jsNodeIsByteView(jsArg(args, 0)))), true, true, true)
     nodeUtilTypesValue = value
   }
   return nodeUtilTypesValue

@@ -10,13 +10,17 @@ import { type JsValue, type JsCall, jsUndefined, jsNumber, jsString, jsBoolean, 
   jsToNumber, jsToInt32, jsToString, jsArrayNew, jsThrow, jsFault, jsTypeErrorClass,
   jsRangeErrorClass, jsStrictEqual, jsInstallRealmExit, jsRunHostSession, jsReleaseHostSession,
   jsDrainJobs, jsCheckEntryCompletion, jsSourceCallable } from './core.ts'
+import { objectDefineProperty } from './core.ts'
+import { hostProcessArguments } from './host_process.ts'
 import { hostProcessWorkingDirectory, hostProcessPlatform, hostProcessId, hostProcessExit, hostProcessFinishIo } from './host_process.ts'
 import { jsNodeError, jsNodeReceived, jsNodeRangeReceived } from './node_errors.ts'
 import { jsNodeEnvironment } from './node_environment.ts'
 import { jsNodeNextTick } from './node_ticks.ts'
 import { jsInstallNodeSession } from './node_session.ts'
-import { jsNodeProcessStdout } from './node_net_socket.ts'
-import { nodeStdoutGetterCallable } from './node_child_process_metadata.ts'
+import { jsNodeProcessStdout, jsNodeProcessStderr } from './node_net_socket.ts'
+import { jsNodeForkChild } from './node_child_process.ts'
+import { hostProcessEnvironment, hostProcessEnvironmentDelete } from './host_process.ts'
+import { nodeStdoutGetterCallable, nodeStderrGetterCallable } from './node_child_process_metadata.ts'
 
 interface Listener {
   event: string
@@ -105,9 +109,25 @@ function requireReceiver(self: JsValue): void {
   if (self !== state.value) jsFault('t2p: Node process event methods on another receiver are not translated yet')
 }
 function eventName(value: JsValue): string {
-  if (value.kind === 'string' && (value.value === 'exit' || value.value === 'beforeExit')) return value.value
-  jsFault('t2p: Node process events outside exit/beforeExit need the native signal/host event protocol')
+  if (value.kind === 'string') {
+    const name = value.value
+    if (name === 'exit' || name === 'beforeExit') return name
+    // The parent channel emits these; without one they are ordinary, silent names.
+    if (name === 'message' || name === 'disconnect' || name === 'internalMessage' || name === 'error' ||
+        name === 'newListener' || name === 'removeListener') return name
+  }
+  jsFault('t2p: Node process events outside exit, beforeExit and the parent channel need the native signal/host event protocol')
   return ''
+}
+function listening(name: string): boolean {
+  for (let i = 0; i < state.listeners.length; i++) if (state.listeners[i].event === name) return true
+  return false
+}
+/** 'newListener' and 'removeListener' report a once wrapper's original listener. */
+function announce(self: JsValue, kind: string, name: string, listener: JsValue): void {
+  if (!listening(kind)) return
+  const original = listenerProperty(listener)
+  jsCallMember(jsGet(self, 'emit'), self, 'emit', [jsString(kind), jsString(name), jsTruthy(original) ? original : listener])
 }
 function validateListener(value: JsValue): void {
   if (!jsIsCallable(value)) codedTypeError('listener', 'function', value)
@@ -152,6 +172,7 @@ function add(self: JsValue, args: JsValue[], once: boolean, prepend: boolean): J
     jsCallMember(jsGet(self, method), self, 'this.' + method, [jsArg(args, 0), wrapper])
     return self
   }
+  announce(self, 'newListener', name, listener)
   let count = 0
   for (let i = 0; i < state.listeners.length; i++) if (state.listeners[i].event === name) count++
   if (count >= 10) return jsFault('t2p: Node process listener-limit warnings are not translated yet')
@@ -173,13 +194,33 @@ function remove(self: JsValue, args: JsValue[]): JsValue {
   const name = eventName(jsArg(args, 0))
   for (let i = state.listeners.length - 1; i >= 0; i--) {
     const entry = state.listeners[i]
-    if (entry.event === name && (entry.wrapped === listener || listenerProperty(entry.wrapped) === listener)) { removeAt(i); break }
+    if (entry.event === name && (entry.wrapped === listener || listenerProperty(entry.wrapped) === listener)) {
+      removeAt(i)
+      announce(self, 'removeListener', name, entry.wrapped)
+      break
+    }
   }
   return self
 }
+function removeEvery(self: JsValue, name: string): void {
+  // LIFO order, each through the public method when 'removeListener' is observed.
+  for (let i = state.listeners.length - 1; i >= 0; i--) if (i < state.listeners.length && state.listeners[i].event === name)
+    jsCallMember(jsGet(self, 'removeListener'), self, 'removeListener', [jsString(name), state.listeners[i].wrapped])
+}
 function removeAll(self: JsValue, args: JsValue[]): JsValue {
   requireReceiver(self)
-  if (args.length === 0) state.listeners = []
+  if (args.length === 0) {
+    if (listening('removeListener')) {
+      const names: string[] = []
+      for (let i = 0; i < state.listeners.length; i++) {
+        let seen = state.listeners[i].event === 'removeListener'
+        for (let j = 0; j < names.length; j++) if (names[j] === state.listeners[i].event) seen = true
+        if (!seen) names.push(state.listeners[i].event)
+      }
+      for (let i = 0; i < names.length; i++) removeEvery(self, names[i])
+    }
+    state.listeners = []
+  } else if (listening('removeListener') && eventName(args[0]) !== 'removeListener') removeEvery(self, eventName(args[0]))
   else {
     const name = eventName(args[0])
     const next: Listener[] = []
@@ -195,6 +236,11 @@ function emit(self: JsValue, args: JsValue[]): JsValue {
   const values: JsValue[] = []
   for (let i = 1; i < args.length; i++) values.push(args[i])
   for (let i = 0; i < state.listeners.length; i++) if (state.listeners[i].event === name) callbacks.push(state.listeners[i].wrapped)
+  if (name === 'error' && callbacks.length === 0) {
+    const error = jsArg(args, 1)
+    if (error.kind === 'object' && error.value.internal.kind === 'error') return jsThrow(error)
+    return jsFault('t2p: an unhandled process error event with another value needs its ERR_UNHANDLED_ERROR diagnostic')
+  }
   for (let i = 0; i < callbacks.length; i++) jsCall(callbacks[i], self, values)
   return jsBoolean(callbacks.length !== 0)
 }
@@ -270,15 +316,32 @@ function nextTick(self: JsValue, args: JsValue[]): JsValue {
   return jsUndefined()
 }
 
+/** process.argv: the user's arguments start at index 2. A translated program has
+ * neither a Node executable nor a script file, so reading those two is a boundary. */
+function commandLine(): JsValue {
+  const result = jsArrayNew([])
+  const names = ['process.argv[0] (the Node executable)', 'process.argv[1] (the script file)']
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i], descriptor = jsObjectNew()
+    jsSet(descriptor, 'get', jsFunctionWithArity('get', 0, (self: JsValue, args: JsValue[]): JsValue => jsFault('t2p: ' + name + ' has no translated equivalent')))
+    jsSet(descriptor, 'enumerable', jsBoolean(true))
+    jsSet(descriptor, 'configurable', jsBoolean(true))
+    objectDefineProperty(jsUndefined(), [result, jsString(i === 0 ? '0' : '1'), descriptor])
+  }
+  const given = hostProcessArguments()
+  for (let i = 0; i < given.length; i++) jsCall(jsGet(result, 'push'), result, [jsString(given[i])])
+  return result
+}
 export function jsNodeProcess(): JsValue {
   if (state.value.kind !== 'undefined') return state.value
   const platform = jsNodePlatform()
   const methods: string[] = ['on', 'addListener', 'once', 'prependListener', 'prependOnceListener', 'removeListener', 'off', 'removeAllListeners', 'emit', 'listeners', 'rawListeners', 'listenerCount', 'toString', 'valueOf', 'hasOwnProperty', 'propertyIsEnumerable']
-  const keys: string[] = ['exit', 'reallyExit', 'exitCode', '_exiting', 'cwd', 'pid', 'env', 'platform', 'nextTick', 'noAsar', 'pkg']
+  const keys: string[] = ['exit', 'reallyExit', 'exitCode', '_exiting', 'cwd', 'pid', 'env', 'argv', 'platform', 'nextTick', 'noAsar', 'pkg', 'type',
+    'channel', 'send', '_send', 'connected', 'disconnect', '_disconnect', '_channel', '_handleQueue', '_pendingMessage']
   for (let i = 0; i < methods.length; i++) keys.push(methods[i])
   // platform is known absent on these prototypes, including after deletion
   // of the configurable own data property. Other unknown keys still fault.
-  const prototypeKeys: string[] = ['platform','noAsar','pkg','versions']
+  const prototypeKeys: string[] = ['platform','noAsar','pkg','type','versions','channel','send','_send','connected','disconnect','_disconnect','_channel','_handleQueue','_pendingMessage']
   for (let i = 0; i < methods.length; i++) prototypeKeys.push(methods[i])
   const events = jsHostObject({ kind: 'object', value: objectPrototype }, 'Node EventEmitter.prototype', prototypeKeys, false)
   const prototype = jsHostObject(events, 'Node process.prototype', prototypeKeys, false)
@@ -289,6 +352,7 @@ export function jsNodeProcess(): JsValue {
   jsAdmitSymbolKeys(process, [jsWellKnownSymbol('toPrimitive'), jsWellKnownSymbol('toStringTag')])
   state.value = process
   defineData(process.value, 'env', jsNodeEnvironment(), true, true, true)
+  defineData(process.value, 'argv', commandLine(), true, true, true)
   process.value.builtinTag = 'process'
   defineDataKey(process.value, jsWellKnownSymbol('toStringTag'), jsString('process'), false, true, false)
   const addListener = ordinaryFunction('addListener', 2, on)
@@ -338,6 +402,23 @@ export function jsElectronNodeProcess(): JsValue {
   const getter = nodeStdoutGetterCallable
   defineAccessor(process.value, 'stdout', jsSourceCallable(getter.name, getter.length, getter.text, false, true,
     (callee: JsValue, newTarget: JsValue, self: JsValue, args: JsValue[]): JsValue => jsNodeProcessStdout()), jsUndefined(), true)
+  process.value.internal.keys.push('stderr')
+  const errorGetter = nodeStderrGetterCallable
+  defineAccessor(process.value, 'stderr', jsSourceCallable(errorGetter.name, errorGetter.length, errorGetter.text, false, true,
+    (callee: JsValue, newTarget: JsValue, self: JsValue, args: JsValue[]): JsValue => jsNodeProcessStderr()), jsUndefined(), true)
   versionsInstalled = true
+  joinParentChannel(process)
   return process
+}
+/** pre_execution.js setupChildProcessIpcChannel: the variables never reach children. */
+function joinParentChannel(process: JsValue): void {
+  const channel = hostProcessEnvironment('NODE_CHANNEL_FD')
+  if (!channel.present || channel.value === '') return
+  hostProcessEnvironmentDelete('NODE_CHANNEL_FD')
+  const mode = hostProcessEnvironment('NODE_CHANNEL_SERIALIZATION_MODE')
+  hostProcessEnvironmentDelete('NODE_CHANNEL_SERIALIZATION_MODE')
+  if (mode.present && mode.value !== '' && mode.value !== 'json') { jsFault('t2p: advanced IPC serialization is not translated yet'); return }
+  const fd = jsToNumber(jsString(channel.value))
+  if (fd !== fd || fd < 0 || fd % 1 !== 0) { jsFault('t2p: NODE_CHANNEL_FD is not a descriptor number'); return }
+  jsNodeForkChild(process, fd)
 }
