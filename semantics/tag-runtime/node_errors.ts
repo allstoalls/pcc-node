@@ -67,6 +67,8 @@ export function jsNodeReceived(value: JsValue): string {
   if (value.kind === 'undefined' || value.kind === 'null') return jsToString(value)
   if (value.kind === 'symbol') return `type symbol (${jsSymbolText(value.value)})`
   if (value.kind === 'boolean') return `type boolean (${jsToString(value)})`
+  // Node 24's determineSpecificType spells a BigInt in full with its n suffix.
+  if (value.kind === 'bigint') return `type bigint (${jsToString(value)}n)`
   if (value.kind === 'number') {
     if (value.value === 0 && 1 / value.value < 0) return 'type number (-0)'
     return `type number (${jsToString(value)})`
