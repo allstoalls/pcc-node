@@ -6,7 +6,7 @@ import {type GlobalNativeProperty,globalNativeProperties} from './global_metadat
 import {electronNodeGlobalProperties} from './electron_node_global_metadata.ts'
 import {jsElectronNodeBuffer} from './node_buffer_boundary.ts'
 import {jsStandardGlobal} from './standard_globals.ts'
-import {jsNodeUint8Array,jsNodeBufferClass,jsNodeWebCrypto,jsNodeCryptoGlobalGet} from './node_web_crypto.ts'
+import {jsNodeUint8Array,jsNodeWideArray,jsNodeBufferClass,jsNodeWebCrypto,jsNodeCryptoGlobalGet} from './node_web_crypto.ts'
 import {jsNodeAbortClass} from './node_abort.ts'
 import {jsNodeFetchBinding} from './node_fetch.ts'
 import {jsNodeStructuredClone} from './node_structured_clone.ts'
@@ -14,7 +14,7 @@ import {jsDomExceptionClass} from './dom_exception.ts'
 import {jsNodeWebStreamClass} from './node_web_stream.ts'
 import {jsNodeURLGlobal} from './node_file_url.ts'
 import {jsNodeNavigator} from './node_navigator.ts'
-import {jsNodeGlobalTimer} from './node_global_timers.ts'
+import {jsNodeGlobalTimer,jsNodeQueueMicrotask} from './node_global_timers.ts'
 import {jsNodeConsole} from './console.ts'
 import {jsElectronNodeConsole} from './node_console.ts'
 import {jsNodeProcess,jsElectronNodeProcess} from './node_process.ts'
@@ -30,6 +30,7 @@ function nativeValue(name:string):JsValue {
   if(electronNodeProfile && (name==="AbortSignal"||name==="AbortController"))return jsNodeAbortClass(name==="AbortController")
   if(electronNodeProfile && (name==="fetch"||name==="Request"||name==="Headers"||name==="Response"))return jsNodeFetchBinding(name)
   if(electronNodeProfile && name==="Uint8Array")return jsNodeUint8Array()
+  if(electronNodeProfile && (name==="Int32Array"||name==="Uint32Array"||name==="Float64Array"))return jsNodeWideArray(name)
   if(electronNodeProfile && (name==="ArrayBuffer"||name==="SharedArrayBuffer"))return jsNodeBufferClass(name==="SharedArrayBuffer")
   if(electronNodeProfile && name==="Crypto")return jsNodeWebCrypto(true)
   if(electronNodeProfile && name==="structuredClone")return jsNodeStructuredClone()
@@ -48,6 +49,7 @@ function nativeValue(name:string):JsValue {
   if(name==="EventTarget")return jsEventTargetClass()
   if(name==="performance")return jsNodePerformance()
   if(name==="Performance")return jsNodePerformanceClass()
+  if(electronNodeProfile && name==="queueMicrotask")return jsNodeQueueMicrotask()
   if(name==="setTimeout"||name==="clearTimeout"||name==="setInterval"||name==="clearInterval")return jsNodeGlobalTimer(name)
   return jsFault('t2p: Node global.'+name+' needs its original builtin value protocol')
 }

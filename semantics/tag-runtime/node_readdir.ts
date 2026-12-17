@@ -85,8 +85,7 @@ function nodeReaddir(path:string,raw:JsValue):JsValue {
  try{
   const options=copyObject(getOptions(raw))
   if(jsTruthy(jsGet(options,'recursive')))return jsFault('t2p: recursive readdir needs its original traversal protocol')
-  const encoding=jsGet(options,'encoding')
-  if(jsTruthy(jsGet(options,'withFileTypes')))return jsFault('t2p: readdir withFileTypes needs the original Dirent protocol')
+  const encoding=jsGet(options,'encoding'),types=jsTruthy(jsGet(options,'withFileTypes'))
   // ParseEncoding: anything but a recognized non-UTF-8 name decodes as UTF-8.
   if(encoding.kind==='string'){const name=encodingName(encoding.value);if(name!=='utf8'&&name!=='utf-8')return jsFault('t2p: readdir encoding '+encoding.value+' needs its original name codec')}
   else if(encoding.kind!=='undefined'&&encoding.kind!=='null')return jsFault('t2p: readdir encoding of another type needs its original name codec')
@@ -96,7 +95,13 @@ function nodeReaddir(path:string,raw:JsValue):JsValue {
   const replies:HostFilesystemReadReply[]=[]
   const returned=jsFunctionWithArity('',1,(self:JsValue,args:JsValue[]):JsValue=>{
    if(replies.length!==1)return jsFault('t2p: readdir completion lost its native reply')
-   jsCall(result.resolve,jsUndefined(),[listedNames(replies[0],path,false)])
+   const listed=listedNames(replies[0],path,types)
+   if(!types){jsCall(result.resolve,jsUndefined(),[listed]);return jsUndefined()}
+   // getDirectoryEntriesPromise is promisify(getDirents): its promise settles
+   // at once, and returning it from the async function takes the usual ticks.
+   const entries=jsPromiseCapability()
+   jsCall(entries.resolve,jsUndefined(),[listed])
+   jsCall(result.resolve,jsUndefined(),[entries.promise])
    return jsUndefined()
   })
   jsPromiseObserve(forwarded,returned,result.reject)

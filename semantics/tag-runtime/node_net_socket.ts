@@ -21,7 +21,8 @@
 // byte counters, destroySoon, and an HTTP parser consuming the handle's bytes.
 // process.stdout over a file or device is internal/fs/sync_write_stream's
 // SyncWriteStream, a Writable whose _write is one blocking write.
-// Other encodings, construction by application code, connect(), TCP keep-alive,
+// Application code can construct a Writable, or extend it as ws's Receiver does.
+// Other encodings, construction of a Duplex or Socket, connect(), TCP keep-alive,
 // type of service and reset keep named boundaries.
 import {type JsValue,type JsObject,jsUndefined,jsNull,jsString,jsNumber,jsBoolean,jsFault,jsGet,jsSet,jsGetKey,jsSetKey,jsTypeof,jsTruthy,
  jsObjectNew,jsSourceCallable,jsFunctionWithArity,jsHostObject,newObject,jsObjectValue,defineData,defineDataKey,defineAccessorKey,jsCallSource,
@@ -37,7 +38,8 @@ import {jsNodeChunkBytes,jsNodeIsByteView} from './node_web_crypto.ts'
 import {jsElectronNodeBuffer,jsNodeFileBuffer} from './node_buffer_boundary.ts'
 import {jsNodeNextTick} from './node_ticks.ts'
 import {type JsNodeTaskSource,jsNodeTaskSource,jsNodeTaskStart,jsNodeTaskPost,jsNodeTaskRef,jsNodeTaskClose} from './node_tasks.ts'
-import {type RState,jsNodeReadableInitBytes,jsNodeReadableState,jsNodeReadablePushBytes,jsNodeReadablePrototype,jsNodeReadable,jsNodeStreamEmitter} from './node_readable.ts'
+import {type RState,jsNodeReadableInitBytes,jsNodeReadableState,jsNodeReadablePushBytes,jsNodeReadablePrototype,jsNodeReadable,jsNodeStreamEmitter,jsNodeStreamStateObjects} from './node_readable.ts'
+import {jsInstallNodeSession} from './node_session.ts'
 import {type NodeChildMember,nodeSocketCallable,nodeDuplexCallable,nodeSocketMembers,nodeDuplexMembers,nodeStdoutDestroyCallable,nodeWritableMembers,nodeSyncWriteCallable,nodeSyncWriteMembers} from './node_child_process_metadata.ts'
 import {nodeWritableCallable} from './node_http_metadata.ts'
 declare function weakMapNewIntrinsic<K extends object,V>():WeakMap<K,V>
@@ -79,6 +81,30 @@ interface NetSymbols {asyncId:JsValue;kHandle:JsValue;lastWriteQueueSize:JsValue
 interface NetRealm {socket:JsValue;socketPrototype:JsValue;duplex:JsValue;duplexPrototype:JsValue;kHandle:JsValue;symbols:NetSymbols;nextAsyncId:number;writeAfterFIN:JsValue}
 const realms:NetRealm[]=[]
 
+const writableBits=['ending','ended','finished','prefinished','finalCalled','destroyed','closed','closeEmitted','errorEmitted','autoDestroy','emitClose',
+ 'sync','writable','writing','needDrain','bufferProcessing','decodeStrings']
+function writeStateField(holder:JsValue,key:string):JsValue {
+ const w=holder.kind==='object'?weakMapGetIntrinsic(writableStates,holder.value,noWritable):noWritable
+ if(key==='length')return jsNumber(w.length)
+ if(key==='highWaterMark')return jsNumber(w.highWaterMark)
+ if(key==='corked')return jsNumber(w.corked)
+ if(key==='writelen')return jsNumber(w.writelen)
+ if(key==='pendingcb')return jsNumber(w.pendingcb)
+ return jsBoolean(key==='ending'?w.ending:key==='ended'?w.ended:key==='finished'?w.finished:key==='prefinished'?w.prefinished
+  :key==='finalCalled'?w.finalCalled:key==='destroyed'?w.destroyed:key==='closed'?w.closed:key==='closeEmitted'?w.closeEmitted
+  :key==='errorEmitted'?w.errorEmitted:key==='autoDestroy'?w.autoDestroy:key==='emitClose'?w.emitClose:key==='sync'?w.sync
+  :key==='writable'?w.writable:key==='writing'?w.writing:key==='needDrain'?w.needDrain:key==='bufferProcessing'?w.bufferProcessing:w.decodeStrings)
+}
+const writableHolders:(()=>JsValue)[]=[]
+/** self._writableState = new WritableState(...), whose onwrite is bound to self. */
+function attachWritable(self:JsValue,w:WState):void {
+ if(writableHolders.length===0)writableHolders.push(jsNodeStreamStateObjects('WritableState',['highWaterMark','length','corked','writelen','pendingcb'],writableBits,
+  ['onwrite','bufferedIndex'],writeStateField))
+ const holder=writableHolders[0]()
+ w.onwrite=jsFunctionWithArity('bound onwrite',1,(s:JsValue,args:JsValue[]):JsValue=>{onwrite(self,jsArg(args,0));return jsUndefined()})
+ if(holder.kind==='object')weakMapSetIntrinsic(writableStates,holder.value,w)
+ jsSet(self,'_writableState',holder)
+}
 function boundary(message:string):JsValue {return jsFault('t2p: net.Socket '+message+' is not translated yet')}
 function emit(stream:JsValue,args:JsValue[]):void {jsCallSource(jsGet(stream,'emit'),stream,args,'emit',true)}
 function hasWritable(stream:JsValue):boolean {
@@ -683,13 +709,46 @@ function install(proto:JsObject,key:JsValue,row:NodeChildMember,call:(self:JsVal
  defineDataKey(proto,key,callable(row,call),row.enumerable,row.writable,row.configurable)
 }
 
+function writableEvents(self:JsValue):void {
+ const shape=jsObjectNew(),keys=['close','error','prefinish','finish','drain']
+ for(let i=0;i<keys.length;i++)jsSet(shape,keys[i],jsUndefined())
+ jsSet(self,'_events',shape)
+}
+/** function Writable(options). */
+function constructWritable(self:JsValue,options:JsValue):JsValue {
+ if(self.kind!=='object'||!jsInstanceOf(self,writables[0]))return jsFault('t2p: node:stream Writable called without new is not translated yet')
+ jsInstallNodeSession()
+ const events=jsGet(self,'_events')
+ if(events.kind==='undefined'||events.kind==='null')writableEvents(self)
+ const w=writableState(true,true,true),present=jsTruthy(options)
+ w.decodeStrings=true
+ if(present){
+  const refused=['objectMode','highWaterMark','defaultEncoding','construct','signal']
+  for(let i=0;i<refused.length;i++)if(jsGet(options,refused[i]).kind!=='undefined')return jsFault('t2p: node:stream Writable option '+refused[i]+' is not translated yet')
+  if(jsSameFalse(jsGet(options,'decodeStrings')))w.decodeStrings=false
+  if(jsSameFalse(jsGet(options,'emitClose')))w.emitClose=false
+  if(jsSameFalse(jsGet(options,'autoDestroy')))w.autoDestroy=false
+ }
+ attachWritable(self,w)
+ if(present){
+  const names=['write','writev','destroy','final']
+  for(let i=0;i<names.length;i++){
+   const method=jsGet(options,names[i])
+   if(jsTypeof(method)==='function')jsSet(self,'_'+names[i],method)
+  }
+ }
+ jsCallSource(jsNodeStreamEmitter().value,self,[options],'EventEmitter',true)
+ const own=jsGet(self,'_construct')
+ if(own.kind!=='undefined'&&own.kind!=='null')return jsFault('t2p: node:stream Writable _construct is not translated yet')
+ return jsUndefined()
+}
 /** stream.Writable and its prototype; parent is the module's legacy Stream. */
 const writables:JsValue[]=[]
 export function jsNodeWritable(parent:JsValue):JsValue {
  if(writables.length>0)return writables[0]
  const m=nodeWritableCallable
  const writable=jsSourceCallable(m.name,m.length,m.text,true,true,
-  (callee:JsValue,newTarget:JsValue,self:JsValue,args:JsValue[]):JsValue=>jsFault('t2p: node:stream Writable construction is not translated yet'))
+  (callee:JsValue,newTarget:JsValue,self:JsValue,args:JsValue[]):JsValue=>constructWritable(self,jsArg(args,0)))
  const prototype=jsGet(writable,'prototype')
  if(writable.kind!=='object'||prototype.kind!=='object')return boundary('Writable storage')
  writable.value.proto=parent
@@ -704,6 +763,7 @@ export function jsNodeWritable(parent:JsValue):JsValue {
   else if(k==='cork')call=(self:JsValue,args:JsValue[]):JsValue=>{writableOf(self).corked++;return jsUndefined()}
   else if(k==='uncork')call=(self:JsValue,args:JsValue[]):JsValue=>{uncork(self);return jsUndefined()}
   else if(k==='destroy')call=(self:JsValue,args:JsValue[]):JsValue=>destroy(self,jsArg(args,0),jsArg(args,1))
+  else if(k==='_destroy')call=(self:JsValue,args:JsValue[]):JsValue=>{jsCallSource(jsArg(args,1),jsUndefined(),[jsArg(args,0)],'cb',true);return jsUndefined()}
   else if(k==='@@for nodejs.rejection')call=(self:JsValue,args:JsValue[]):JsValue=>{jsCallSource(jsGet(self,'destroy'),self,[jsArg(args,0)],'destroy',true);return jsUndefined()}
   install(prototype.value,rowKey(row),row,call,(self:JsValue):JsValue=>writableGetter(k,self,false),(self:JsValue,value:JsValue):void=>writableSetter(k,self,value))
  }
@@ -881,12 +941,7 @@ function newSocket(source:JsNodeTaskSource,output:number,readable:boolean,key:nu
  for(let i=0;i<keys.length;i++)jsSet(shape,keys[i],jsUndefined())
  jsSet(self,'_events',shape)
  jsNodeReadableInitBytes(self,false,true)
- const holder=jsHostObject(jsNull(),'WritableState',[],false)
- const wstate=writableState(true,false,true)
- // WritableState's this.onwrite = onwrite.bind(undefined, stream).
- wstate.onwrite=jsFunctionWithArity('bound onwrite',1,(s:JsValue,args:JsValue[]):JsValue=>{onwrite(self,jsArg(args,0));return jsUndefined()})
- if(holder.kind==='object')weakMapSetIntrinsic(writableStates,holder.value,wstate)
- jsSet(self,'_writableState',holder)
+ attachWritable(self,writableState(true,false,true))
  jsSet(self,'allowHalfOpen',jsBoolean(allowHalfOpen))
  if(!readable){
   // Duplex: options.readable === false ends the readable side at construction.
@@ -955,15 +1010,10 @@ function syncWritePrototype():JsValue {
 /** new SyncWriteStream(fd, {autoClose: false}), a Writable with {autoDestroy: true}. */
 function fileStream(fd:number):JsValue {
  const self=jsObjectValue(newObject(syncWritePrototype(),{kind:'ordinary'}))
- const shape=jsObjectNew(),keys=['close','error','prefinish','finish','drain']
- for(let i=0;i<keys.length;i++)jsSet(shape,keys[i],jsUndefined())
- jsSet(self,'_events',shape)
- const holder=jsHostObject(jsNull(),'WritableState',[],false)
+ writableEvents(self)
  const wstate=writableState(true,true,true)
  wstate.decodeStrings=true
- wstate.onwrite=jsFunctionWithArity('bound onwrite',1,(s:JsValue,args:JsValue[]):JsValue=>{onwrite(self,jsArg(args,0));return jsUndefined()})
- if(holder.kind==='object')weakMapSetIntrinsic(writableStates,holder.value,wstate)
- jsSet(self,'_writableState',holder)
+ attachWritable(self,wstate)
  jsCallSource(jsNodeStreamEmitter().value,self,[jsUndefined()],'EventEmitter',true)
  jsSet(self,'fd',jsNumber(fd))
  jsSet(self,'readable',jsBoolean(false))

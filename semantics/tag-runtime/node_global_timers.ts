@@ -11,11 +11,11 @@
 // boundaries.
 import {type JsValue,type JsObject,jsUndefined,jsNull,jsString,jsNumber,jsFault,jsThrow,jsGet,jsTypeof,jsToNumber,
  jsSourceCallable,newObject,objectPrototype,defineAccessor,jsPartialHostObject,jsObjectValue,defineData,defineDataKey,defineAccessorKey,jsCallSource,jsWellKnownSymbol,
- jsRegisteredSymbol,jsTypeErrorClass,jsArg,jsContinuationData,jsSetContinuationData,jsExchangeContinuationData} from './core.ts'
+ jsRegisteredSymbol,jsTypeErrorClass,jsArg,jsCall,jsEnqueueJob,jsContinuationJob,jsContinuationData,jsSetContinuationData,jsExchangeContinuationData} from './core.ts'
 import {jsNodeError,jsNodeReceived} from './node_errors.ts'
 import {type JsNodeTimerItem,jsNodeTimerNow,jsNodeTimerSchedule,jsNodeTimerUnlink,jsNodeTimerCount} from './node_timers.ts'
 import {jsInstallNodeSession} from './node_session.ts'
-import {nodeTimeoutText,nodeTimeoutMembers,nodeSetTimeoutText,nodeClearTimeoutText,nodeSetIntervalText,nodeClearIntervalText,nodeSetTimeoutPromisifyGetterText} from './node_global_timers_metadata.ts'
+import {nodeTimeoutText,nodeTimeoutMembers,nodeSetTimeoutText,nodeClearTimeoutText,nodeSetIntervalText,nodeClearIntervalText,nodeSetTimeoutPromisifyGetterText,nodeQueueMicrotaskText} from './node_global_timers_metadata.ts'
 declare function weakMapNewIntrinsic<K extends object,V>():WeakMap<K,V>
 declare function weakMapSetIntrinsic<K extends object,V>(map:WeakMap<K,V>,key:K,value:V):void
 declare function weakMapHasIntrinsic<K extends object,V>(map:WeakMap<K,V>,key:K):boolean
@@ -185,6 +185,20 @@ export function jsNodeGlobalTimer(name:string):JsValue {
  if(name==='setInterval')return r.setInterval
  if(name==='clearInterval')return r.clearInterval
  return jsFault('t2p: Node global.'+name+' is not translated yet')
+}
+
+let microtask:JsValue=jsUndefined()
+/** queueMicrotask(callback) of internal/process/task_queues.js: its
+ * AsyncResource keeps the caller's async context frame for the callback. */
+export function jsNodeQueueMicrotask():JsValue {
+ if(microtask.kind==='undefined')microtask=jsSourceCallable('queueMicrotask',1,nodeQueueMicrotaskText,true,true,
+  (callee:JsValue,newTarget:JsValue,self:JsValue,args:JsValue[]):JsValue=>{
+   const callback=jsArg(args,0)
+   validateCallback(callback)
+   jsEnqueueJob(jsContinuationJob(():void=>{jsCall(callback,jsUndefined(),[])}))
+   return jsUndefined()
+  })
+ return microtask
 }
 
 let timersModule:JsValue=jsUndefined()

@@ -12,7 +12,7 @@ import { type JsValue, type JsCall, jsUndefined, jsNumber, jsString, jsBoolean, 
   jsDrainJobs, jsCheckEntryCompletion, jsSourceCallable } from './core.ts'
 import { objectDefineProperty } from './core.ts'
 import { hostProcessArguments } from './host_process.ts'
-import { hostProcessWorkingDirectory, hostProcessPlatform, hostProcessId, hostProcessExit, hostProcessFinishIo } from './host_process.ts'
+import { hostProcessWorkingDirectory, hostProcessPlatform, hostProcessMachine, hostProcessId, hostProcessExit, hostProcessFinishIo } from './host_process.ts'
 import { jsNodeError, jsNodeReceived, jsNodeRangeReceived } from './node_errors.ts'
 import { jsNodeEnvironment } from './node_environment.ts'
 import { jsNodeNextTick } from './node_ticks.ts'
@@ -336,12 +336,12 @@ export function jsNodeProcess(): JsValue {
   if (state.value.kind !== 'undefined') return state.value
   const platform = jsNodePlatform()
   const methods: string[] = ['on', 'addListener', 'once', 'prependListener', 'prependOnceListener', 'removeListener', 'off', 'removeAllListeners', 'emit', 'listeners', 'rawListeners', 'listenerCount', 'toString', 'valueOf', 'hasOwnProperty', 'propertyIsEnumerable']
-  const keys: string[] = ['exit', 'reallyExit', 'exitCode', '_exiting', 'cwd', 'pid', 'env', 'argv', 'platform', 'nextTick', 'noAsar', 'pkg', 'type',
+  const keys: string[] = ['exit', 'reallyExit', 'exitCode', '_exiting', 'cwd', 'pid', 'env', 'argv', 'platform', 'arch', 'nextTick', 'noAsar', 'pkg', 'type',
     'channel', 'send', '_send', 'connected', 'disconnect', '_disconnect', '_channel', '_handleQueue', '_pendingMessage']
   for (let i = 0; i < methods.length; i++) keys.push(methods[i])
   // platform is known absent on these prototypes, including after deletion
   // of the configurable own data property. Other unknown keys still fault.
-  const prototypeKeys: string[] = ['platform','noAsar','pkg','type','versions','channel','send','_send','connected','disconnect','_disconnect','_channel','_handleQueue','_pendingMessage']
+  const prototypeKeys: string[] = ['platform','arch','noAsar','pkg','type','versions','channel','send','_send','connected','disconnect','_disconnect','_channel','_handleQueue','_pendingMessage']
   for (let i = 0; i < methods.length; i++) prototypeKeys.push(methods[i])
   const events = jsHostObject({ kind: 'object', value: objectPrototype }, 'Node EventEmitter.prototype', prototypeKeys, false)
   const prototype = jsHostObject(events, 'Node process.prototype', prototypeKeys, false)
@@ -375,6 +375,7 @@ export function jsNodeProcess(): JsValue {
   defineData(process.value, 'nextTick', ordinaryFunction('nextTick', 1, nextTick), true, true, true)
   defineData(process.value, 'pid', jsNumber(hostProcessId()), true, false, true)
   defineData(process.value, 'platform', jsString(platform), true, false, true)
+  defineData(process.value, 'arch', jsString(hostProcessMachine() === 'arm64' ? 'arm64' : 'x64'), true, false, true)
   defineAccessor(process.value, 'exitCode', jsFunctionWithArity('get', 0, getCode), jsFunctionWithArity('set', 1, setCode), true)
   // exitCode is the nonconfigurable public view of the native signed32 slot.
   for (let i = 0; i < process.value.props.length; i++) if (jsKeyIs(process.value.props[i].key, 'exitCode')) process.value.props[i].configurable = false

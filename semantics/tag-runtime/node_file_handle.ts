@@ -1,5 +1,5 @@
 'use t2 static'
-// fs/promises open, link, chmod, truncate and the FileHandle class of Node 24.21 under Electron
+// fs/promises open, link, chmod, unlink, truncate and the FileHandle class of Node 24.21 under Electron
 // 44.7.0 run as Node. Electron wraps open for archive paths; outside an archive
 // it applies the original:
 //   async function open(path, flags, mode) {
@@ -20,7 +20,7 @@ import {type JsValue,type JsObject,jsUndefined,jsNull,jsString,jsNumber,jsArg,js
 import {jsNodeError,jsNodeReceived} from './node_errors.ts'
 import {type PromiseCapability,jsPromiseCapability,jsPromiseAwait,jsPromiseThenIntrinsic,jsPromiseFinallyIntrinsic,jsPromiseResolveIntrinsic} from './promise.ts'
 import {type HostFilesystemRequest,type HostFilesystemReply,type HostPathIdentityReply,hostFilesystemOpen,hostFilesystemOpenComplete,hostFilesystemRead,hostFilesystemReadComplete,hostFilesystemWriteRange,
- hostFilesystemSyncStart,hostFilesystemClose,hostFilesystemComplete,hostFilesystemFileStatus,hostFilesystemFileTruncate,hostFilesystemLink,hostFilesystemChangeMode} from './host_filesystem.ts'
+ hostFilesystemSyncStart,hostFilesystemClose,hostFilesystemComplete,hostFilesystemFileStatus,hostFilesystemFileTruncate,hostFilesystemLink,hostFilesystemChangeMode,hostFilesystemUnlink} from './host_filesystem.ts'
 import {nodeFilesystemPath,nodeFilesystemNamedPath,nodeFilesystemErrorFrom,nodeFilesystemDestinationError,nodeFilesystemStart,nodeFilesystemHasAsar,nodeFilesystemAsyncFunction} from './node_filesystem_common.ts'
 import {nodeFilesystemFlags,nodeFilesystemMode,nodeFilesystemNamedMode} from './node_fs_options.ts'
 import {nodeWriteOptions,nodeWriteSignal,nodeWriteFlush,nodeWriteEncoding} from './node_write_options.ts'
@@ -32,7 +32,7 @@ import {jsNodeChunkBytes,jsNodeIsByteView,jsNodeByteViewWrite} from './node_web_
 import {jsNodeStreamEmitter} from './node_readable.ts'
 import {utf8Encode} from './utf8.ts'
 import {electronNodeOpenText} from './node_watch_metadata.ts'
-import {type NodeFileHandleMember,nodeFileHandleMembers,nodeFileHandleClassText,nodeFileHandleCloseText,nodeLinkPromisesText,nodeChmodPromisesText,nodeTruncatePromisesText} from './node_file_handle_metadata.ts'
+import {type NodeFileHandleMember,nodeFileHandleMembers,nodeFileHandleClassText,nodeFileHandleCloseText,nodeLinkPromisesText,nodeChmodPromisesText,nodeUnlinkPromisesText,nodeTruncatePromisesText} from './node_file_handle_metadata.ts'
 
 declare function weakMapNewIntrinsic<K extends object,V>():WeakMap<K,V>
 declare function weakMapSetIntrinsic<K extends object,V>(map:WeakMap<K,V>,key:K,value:V):void
@@ -43,7 +43,7 @@ declare function weakMapGetIntrinsic<K extends object,V>(map:WeakMap<K,V>,key:K,
 interface FileHandleState {readonly file:HostFilesystemRequest;fd:number;refs:number;closing:JsValue;waiting:PromiseCapability[]}
 const states=weakMapNewIntrinsic<JsObject,FileHandleState>()
 const noState:FileHandleState={file:{low:0,high:0},fd:-1,refs:0,closing:jsUndefined(),waiting:[]}
-let prototype:JsValue=jsUndefined(),openValue:JsValue=jsUndefined(),linkValue:JsValue=jsUndefined(),chmodValue:JsValue=jsUndefined(),truncateValue:JsValue=jsUndefined()
+let prototype:JsValue=jsUndefined(),openValue:JsValue=jsUndefined(),linkValue:JsValue=jsUndefined(),chmodValue:JsValue=jsUndefined(),unlinkValue:JsValue=jsUndefined(),truncateValue:JsValue=jsUndefined()
 
 function resolve(target:PromiseCapability,value:JsValue):void {jsCall(target.resolve,jsUndefined(),[value])}
 function reject(target:PromiseCapability,error:JsValue):void {jsCall(target.reject,jsUndefined(),[error])}
@@ -327,6 +327,17 @@ export function jsElectronNodeChmodPromises():JsValue {
   })
  })
  return chmodValue
+}
+export function jsElectronNodeUnlinkPromises():JsValue {
+ if(unlinkValue.kind==='undefined')unlinkValue=nodeFilesystemAsyncFunction('unlink',1,nodeUnlinkPromisesText,(args:JsValue[],native:PromiseCapability):void=>{
+  const path=nodeFilesystemPath(jsArg(args,0))
+  nodeFilesystemStart()
+  jsNodeFilesystemSubmit(hostFilesystemUnlink(path),(reply:HostFilesystemReply):void=>{
+   if(reply.code==='')resolve(native,jsUndefined())
+   else reject(native,nodeFilesystemErrorFrom(nodeRenameErrors,reply.code,path,'unlink',true))
+  })
+ })
+ return unlinkValue
 }
 /** handleFdClose: close after the operation settles, which decides the outcome. */
 function closedAfter(promise:JsValue,handle:JsValue,state:FileHandleState):JsValue {

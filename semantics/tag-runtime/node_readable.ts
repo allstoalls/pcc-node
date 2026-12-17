@@ -5,24 +5,24 @@
 // options, push, read with howMuchToRead/fromList, emitReadable and
 // maybeReadMore on process.nextTick, the 'data'/'readable' listener protocol,
 // resume/pause/flow, endReadable with autoDestroy, and destroy with its
-// error/close ticks. The ReadableState is a native record behind an opaque
-// `_readableState` (its fields are not observable). Byte mode covers Buffer
+// error/close ticks. The ReadableState is a native record; `_readableState` reads its
+// flags and length, and other fields keep named boundaries. Byte mode covers Buffer
 // chunks, setEncoding's UTF-8 StringDecoder, chunk-at-a-time and whole-buffer
 // reads (readableAddChunkPushByteMode, howMuchToRead, fromList) and the Duplex
 // end handoff that net.Socket needs. pipe() and unpipe() follow readable.js,
 // with awaitDrainWriters and pipeOnDrain; its dest !== process.stdout test does
-// not create process.stdout. String chunks, other encodings, partial chunk
-// reads, unshift, wrap, the stream operators, construct and
+// not create process.stdout. Pushed string chunks, other encodings, partial chunk
+// reads, unshifted strings, wrap, the stream operators, construct and
 // AbortSignal keep named boundaries.
 import {type JsValue,type JsObject,jsUndefined,jsNull,jsString,jsNumber,jsFault,jsThrow,jsGet,jsSet,jsTypeof,jsTruthy,jsObjectNew,
- jsSourceCallable,jsHostObject,newObject,jsObjectValue,defineData,defineDataKey,defineAccessor,defineAccessorKey,jsCallSource,jsFunctionWithArity,
- jsInstanceOf,jsWellKnownSymbol,jsRegisteredSymbol,jsErrorClass,jsArg,jsIsCallable,jsSameValue,jsStrictEqual,jsBoolean,jsErrorNew} from './core.ts'
+ jsSourceCallable,jsHostObject,jsPartialHostObject,newObject,jsObjectValue,defineData,defineDataKey,defineAccessor,defineAccessorKey,jsCallSource,jsFunctionWithArity,
+ jsInstanceOf,jsWellKnownSymbol,jsRegisteredSymbol,jsErrorClass,jsTypeErrorClass,jsArg,jsIsCallable,jsSameValue,jsStrictEqual,jsBoolean,jsErrorNew} from './core.ts'
 import {type JsAsyncFrame,jsAsyncAwait,jsAsyncReturn,jsAsyncThrow,jsAsyncPushCatch,jsAsyncPushFinally,jsAsyncEndFinally} from './async.ts'
 import {jsAsyncGeneratorFunction,jsAsyncGeneratorCreate,jsAsyncGeneratorYield} from './async_generator.ts'
 import {jsPromiseCapability} from './promise.ts'
-import {jsNodeError} from './node_errors.ts'
+import {jsNodeError,jsNodeReceived} from './node_errors.ts'
 import {type Utf8Decoder,utf8Decoder,utf8Decode} from './utf8.ts'
-import {jsNodeChunkBytes} from './node_web_crypto.ts'
+import {jsNodeChunkBytes,jsNodeIsByteView} from './node_web_crypto.ts'
 import {jsNodeFileBuffer,jsElectronNodeBuffer} from './node_buffer_boundary.ts'
 import {jsNodeDuplexEnded,jsNodeIsProcessStdout,jsNodeWritableNeedDrain,jsNodeHasWritableState,jsNodeWritableErrorEmitted,jsNodeDuplexErrorOrDestroy} from './node_net_socket.ts'
 import {jsInstallTransformTypes, jsTransformPush, jsTransformRead} from './node_transform.ts'
@@ -57,6 +57,37 @@ function blank():RState {
   hasDecoder:false,decoder:utf8Decoder(),encoding:'',pipes:[],awaitDrain:jsNull(),multiAwaitDrain:false,awaitDrainSet:[]}
 }
 const noState=blank()
+/** Makes the objects that stand for one kind of native stream state. The constructor's
+ * data fields are own accessors, the kState bits accessors of the shared prototype;
+ * the remaining fields and every assignment keep named boundaries. */
+export function jsNodeStreamStateObjects(label:string,own:string[],bits:string[],absent:string[],read:(holder:JsValue,key:string)=>JsValue):()=>JsValue {
+ const getter=(key:string):JsValue=>jsFunctionWithArity('get',0,(self:JsValue,args:JsValue[]):JsValue=>read(self,key))
+ const setter=(key:string):JsValue=>jsFunctionWithArity('set',1,(self:JsValue,args:JsValue[]):JsValue=>jsFault('t2p: assigning '+label+'.'+key+' is not translated yet'))
+ const prototype=jsHostObject(jsNull(),label,bits,false),getters:JsValue[]=[],setters:JsValue[]=[]
+ if(prototype.kind==='object')for(let i=0;i<bits.length;i++)defineAccessor(prototype.value,bits[i],getter(bits[i]),setter(bits[i]),false)
+ for(let i=0;i<own.length;i++){getters.push(getter(own[i]));setters.push(setter(own[i]))}
+ return ():JsValue=>{
+  const holder=jsPartialHostObject(prototype,label,absent)
+  if(holder.kind==='object')for(let i=0;i<own.length;i++)defineAccessor(holder.value,own[i],getters[i],setters[i],true)
+  return holder
+ }
+}
+const readableBits=['objectMode','ended','endEmitted','reading','errorEmitted','emitClose','autoDestroy','destroyed','closed','closeEmitted','dataEmitted']
+function readStateField(holder:JsValue,key:string):JsValue {
+ const state=holder.kind==='object'?weakMapGetIntrinsic(states,holder.value,noState):noState
+ if(key==='length')return jsNumber(state.length)
+ if(key==='highWaterMark')return jsNumber(state.highWaterMark)
+ return jsBoolean(key==='objectMode'?state.objectMode:key==='ended'?state.ended:key==='endEmitted'?state.endEmitted:key==='reading'?state.reading
+  :key==='errorEmitted'?state.errorEmitted:key==='emitClose'?state.emitClose:key==='autoDestroy'?state.autoDestroy:key==='destroyed'?state.destroyed
+  :key==='closed'?state.closed:key==='closeEmitted'?state.closeEmitted:state.dataEmitted)
+}
+const readableHolders:(()=>JsValue)[]=[]
+function attachState(self:JsValue,state:RState):void {
+ if(readableHolders.length===0)readableHolders.push(jsNodeStreamStateObjects('ReadableState',['highWaterMark','length'],readableBits,['buffer','bufferIndex','pipes','awaitDrainWriters'],readStateField))
+ const holder=readableHolders[0]()
+ if(holder.kind==='object')weakMapSetIntrinsic(states,holder.value,state)
+ jsSet(self,'_readableState',holder)
+}
 interface StreamRealm {emitter:JsNode24Emitter;readable:JsValue;readablePrototype:JsValue;stream:JsValue;streamPrototype:JsValue}
 const realms:StreamRealm[]=[]
 
@@ -273,7 +304,7 @@ function push(stream:JsValue,chunk:JsValue):boolean {
  if(state.ended){errorOrDestroy(stream,jsNodeError(jsErrorClass(),'ERR_STREAM_PUSH_AFTER_EOF','stream.push() after EOF'));return false}
  if(state.destroyed||state.errored)return false
  state.reading=false
- addChunk(stream,state,chunk)
+ addChunk(stream,state,chunk,false)
  return canPushMore(state)
 }
 /** readableAddChunkPushByteMode for a Buffer chunk with its bytes. */
@@ -288,7 +319,27 @@ function pushBytes(stream:JsValue,state:RState,chunk:JsValue,bytes:number[]):boo
   if(text.length===0){maybeReadMore(stream,state);return canPushMore(state)}
   value=jsString(text)
  }
- addChunk(stream,state,value)
+ addChunk(stream,state,value,false)
+ return canPushMore(state)
+}
+/** Readable.prototype.unshift: the chunk goes before what is buffered. */
+function unshift(stream:JsValue,source:JsValue):boolean {
+ const state=stateOf(stream)
+ let chunk=source
+ if(state.transformBytes){boundary('unshift on a Transform');return false}
+ if(chunk.kind==='null'){state.reading=false;onEofChunk(stream,state);return false}
+ if(!state.objectMode){
+  if(chunk.kind==='string'||state.hasDecoder){boundary('unshift with a string or an encoding');return false}
+  if(chunk.kind==='object'&&!jsInstanceOf(chunk,jsElectronNodeBuffer())&&jsNodeIsByteView(chunk))chunk=jsNodeFileBuffer(jsNodeChunkBytes(chunk))
+  else if(chunk.kind!=='undefined'&&!(chunk.kind==='object'&&jsInstanceOf(chunk,jsElectronNodeBuffer()))){
+   errorOrDestroy(stream,jsNodeError(jsTypeErrorClass(),'ERR_INVALID_ARG_TYPE','The "chunk" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received '+jsNodeReceived(chunk)))
+   return false
+  }
+  if(chunk.kind==='undefined'||chunkLength(chunk)===0)return canPushMore(state)
+ }
+ if(state.endEmitted)errorOrDestroy(stream,jsNodeError(jsErrorClass(),'ERR_STREAM_UNSHIFT_AFTER_END_EVENT','stream.unshift() after end event'))
+ else if(state.destroyed||state.errored)return false
+ else addChunk(stream,state,chunk,true)
  return canPushMore(state)
 }
 /** A chunk's length in byte mode: Buffer bytes, or UTF-16 units of a decoded string. */
@@ -300,14 +351,20 @@ function clearAwaitDrain(state:RState):void {
  if(state.multiAwaitDrain)state.awaitDrainSet=[]
  else state.awaitDrain=jsNull()
 }
-function addChunk(stream:JsValue,state:RState,chunk:JsValue):void {
+function addChunk(stream:JsValue,state:RState,chunk:JsValue,first:boolean):void {
  if(state.flowing&&!state.sync&&state.dataListening&&state.length===0){
   clearAwaitDrain(state)
   state.dataEmitted=true
   emit(stream,[jsString('data'),chunk])
  }else{
   state.length+=state.objectMode?1:chunkLength(chunk)
-  state.buffer.push(chunk)
+  if(!first)state.buffer.push(chunk)
+  else if(state.bufferIndex>0){state.bufferIndex--;state.buffer[state.bufferIndex]=chunk}
+  else{
+   const rest=state.buffer
+   state.buffer=[chunk]
+   for(let i=0;i<rest.length;i++)state.buffer.push(rest[i])
+  }
   if(state.needReadable)emitReadable(stream)
  }
  maybeReadMore(stream,state)
@@ -696,9 +753,7 @@ function construct(r:StreamRealm,self:JsValue,options:JsValue):JsValue {
   if(!(encoding.kind==='undefined'||encoding.kind==='null'||(encoding.kind==='string'&&(encoding.value==='utf8'||encoding.value==='utf-8'))))return boundary('defaultEncoding')
   if(jsTruthy(jsGet(options,'encoding')))return boundary('encoding (StringDecoder)')
  }
- const holder=jsHostObject(jsNull(),'ReadableState',[],false)
- if(holder.kind==='object')weakMapSetIntrinsic(states,holder.value,state)
- jsSet(self,'_readableState',holder)
+ attachState(self,state)
  if(present){
   const readFn=jsGet(options,'read');if(jsTypeof(readFn)==='function')jsSet(self,'_read',readFn)
   const destroyFn=jsGet(options,'destroy');if(jsTypeof(destroyFn)==='function')jsSet(self,'_destroy',destroyFn)
@@ -787,6 +842,7 @@ function installMember(r:StreamRealm,proto:JsObject,row:NodeStreamMember):void {
  const k=row.key
  if(k==='destroy')call=(self:JsValue,args:JsValue[]):JsValue=>destroy(self,jsArg(args,0),jsArg(args,1))
  else if(k==='_destroy')call=(self:JsValue,args:JsValue[]):JsValue=>jsCallSource(jsArg(args,1),jsUndefined(),[jsArg(args,0)],'cb',true)
+ else if(k==='unshift')call=(self:JsValue,args:JsValue[]):JsValue=>({kind:'boolean',value:unshift(self,jsArg(args,0))})
  else if(k==='push')call=(self:JsValue,args:JsValue[]):JsValue=>({kind:'boolean',value:push(self,jsArg(args,0))})
  else if(k==='isPaused')call=(self:JsValue,args:JsValue[]):JsValue=>{const s=stateOf(self);return {kind:'boolean',value:s.paused||(s.hasFlowing&&!s.flowing)}}
  else if(k==='read')call=(self:JsValue,args:JsValue[]):JsValue=>read(self,jsArg(args,0))
@@ -873,9 +929,7 @@ export function jsNodeStream(): JsValue { return realm().stream }
 export function jsInitTransformReadable(self: JsValue): void {
  const state=blank()
  state.transformBytes=true;state.objectMode=false;state.highWaterMark=65536;state.sync=false
- const holder=jsHostObject(jsNull(),'ReadableState',[],false)
- if(holder.kind==='object')weakMapSetIntrinsic(states,holder.value,state)
- jsSet(self,'_readableState',holder)
+ attachState(self,state)
 }
 
 export function jsTransformReadableLength(self:JsValue, length:number, consumed:boolean):void {
@@ -890,9 +944,7 @@ export function jsNodeReadableInitBytes(self:JsValue,emitClose:boolean,autoDestr
  jsInstallNodeSession()
  const state=blank()
  state.objectMode=false;state.highWaterMark=65536;state.emitClose=emitClose;state.autoDestroy=autoDestroy
- const holder=jsHostObject(jsNull(),'ReadableState',[],false)
- if(holder.kind==='object')weakMapSetIntrinsic(states,holder.value,state)
- jsSet(self,'_readableState',holder)
+ attachState(self,state)
 }
 /** The stream's ReadableState record, for the Duplex members that share it. */
 export function jsNodeReadableState(stream:JsValue):RState {return stateOf(stream)}

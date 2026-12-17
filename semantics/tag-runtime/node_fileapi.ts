@@ -8,10 +8,11 @@ import {jsNodeError,jsNodeReceived} from './node_errors.ts'
 import {type HostFilesystemRequest,hostFilesystemOpen,hostFilesystemOpenComplete,hostFilesystemRead,hostFilesystemReadComplete,hostFilesystemWriteRange,hostFilesystemInspect,hostFilesystemInspectComplete,hostFilesystemSyncStart,hostFilesystemClose,hostFilesystemComplete} from './host_filesystem.ts'
 import {jsNodeFilesystemSubmitJob} from './node_filesystem_tasks.ts'
 import {nodeFilesystemPath,nodeFilesystemError,nodeFilesystemStart} from './node_filesystem_common.ts'
-import {nodeFilesystemMode,nodeFilesystemFlags} from './node_fs_options.ts'
-import {nodeWriteOptions,nodeWriteSignal,nodeWriteFlush,nodeWriteEncoding} from './node_write_options.ts'
+import {nodeFilesystemMode,nodeFilesystemFlags,encodingName} from './node_fs_options.ts'
+import {nodeReadOptions,nodeReadTarget,nodeCheckAborted,nodeWriteOptions,nodeWriteSignal,nodeWriteFlush,nodeWriteEncoding} from './node_write_options.ts'
+import {jsNodeChunkBytes,jsNodeIsByteView} from './node_web_crypto.ts'
 import {type Utf8Decoder,utf8Decoder,utf8Decode,utf8Encode} from './utf8.ts'
-interface FileState {file:HostFilesystemRequest;path:string;writing:boolean;binary:boolean;bytes:number[];offset:number;size:number;length:number;total:number;text:string;decoder:Utf8Decoder;operation:PromiseCapability}
+interface FileState {file:HostFilesystemRequest;path:string;writing:boolean;binary:boolean;bytes:number[];offset:number;size:number;length:number;total:number;text:string;decoder:Utf8Decoder;signal:JsValue;operation:PromiseCapability}
 function callback(body:(value:JsValue)=>JsValue):JsValue {return jsFunctionWithArity('',1,(self:JsValue,args:JsValue[]):JsValue=>body(jsArg(args,0)))}
 function resolve(cap:PromiseCapability,value:JsValue):void {jsCall(cap.resolve,jsUndefined(),[value])}
 function reject(cap:PromiseCapability,value:JsValue):void {jsCall(cap.reject,jsUndefined(),[value])}
@@ -19,17 +20,13 @@ function forward(promise:JsValue):JsValue {return jsPromiseThenIntrinsic(promise
 function awaitValue(promise:JsValue,success:(value:JsValue)=>JsValue,failure:(value:JsValue)=>JsValue):void {
  jsPromiseAwait(promise,callback(success),callback(failure))
 }
-function options(value:JsValue,writing:boolean):void {
- if(value.kind==='undefined'||value.kind==='null'||jsIsCallable(value)){
-  if(!writing&&jsIsCallable(value))jsFault('t2p: readFile with callable options needs its original normalization')
-  return
- }
- if(value.kind==='string'){
-  if(value.value==='utf8'||value.value==='utf-8'||value.value==='UTF8'||value.value==='UTF-8')return
-  jsFault('t2p: filesystem text encoding requires its original codec');return
- }
- if(value.kind==='object'){jsFault('t2p: filesystem options objects require their original live property and abort protocol');return}
- jsThrow(jsNodeError(jsTypeErrorClass(),'ERR_INVALID_ARG_TYPE',`The "options" argument must be of type string or an instance of Object. Received ${jsNodeReceived(value)}`))
+// The decoder of readFileHandle: a falsy encoding keeps the bytes.
+function readsBinary(encoding:JsValue):boolean {
+ if(!jsTruthy(encoding))return true
+ const name=encoding.kind==='string'?encodingName(encoding.value):''
+ if(name==='buffer'){jsThrow(jsNodeError(jsTypeErrorClass(),'ERR_UNKNOWN_ENCODING','Unknown encoding: buffer'));return true}
+ if(name!=='utf8'&&name!=='utf-8')jsFault('t2p: filesystem text encoding requires its original codec')
+ return false
 }
 function aggregate(inner:JsValue,outer:JsValue):JsValue {
  if(inner===outer)return outer
@@ -80,8 +77,13 @@ function withClose(state:FileState,operation:JsValue):JsValue {
   callback((error:JsValue):JsValue=>jsPromiseThenIntrinsic(close(state),callback((ignored:JsValue):JsValue=>jsPromiseRejectIntrinsic(error)),callback((closeError:JsValue):JsValue=>jsPromiseRejectIntrinsic(aggregate(closeError,error))))))
  resolve(out,chain);return out.promise
 }
+// Each step of the original read rejects with an AbortError once the signal is aborted.
+function readAborted(state:FileState):boolean {
+ try{nodeCheckAborted(state.signal);return false}catch(error){reject(state.operation,error as JsValue);return true}
+}
 function readChunk(state:FileState):void {
  jsPromiseRequireHostProfile()
+ if(readAborted(state))return
  const native=jsPromiseCapability();const request=hostFilesystemRead(state.file,state.length)
  let chunk:number[]=[]
  jsNodeFilesystemSubmitJob(request,():void=>{
@@ -94,7 +96,6 @@ function readChunk(state:FileState):void {
   const count=chunk.length;state.total+=count
   const done=count===0||state.total===state.size||(count!==state.length&&state.size!==0)
   if(state.binary){
-   if(state.total>1048576)return jsFault('t2p: file Buffer exceeds the admitted unsigned-byte view extent')
    if(state.bytes.length===0)state.bytes=chunk
    else for(let i=0;i<chunk.length;i++)state.bytes.push(chunk[i])
    if(done)resolve(state.operation,jsNodeFileBuffer(state.bytes))
@@ -107,6 +108,7 @@ function readChunk(state:FileState):void {
  },(error:JsValue):JsValue=>{reject(state.operation,error);return jsUndefined()})
 }
 function readBody(state:FileState):void {
+ if(readAborted(state))return
  const native=jsPromiseCapability();const request=hostFilesystemInspect(state.file)
  let size=0
  jsNodeFilesystemSubmitJob(request,():void=>{
@@ -116,6 +118,7 @@ function readBody(state:FileState):void {
   if(reply.code==='')resolve(native,jsUndefined());else reject(native,nodeFilesystemError(reply.code,'','fstat',false))
  })
  awaitValue(forward(native.promise),(ignored:JsValue):JsValue=>{
+  if(readAborted(state))return jsUndefined()
   state.size=size;state.length=size===0?65536:size<524288?size:524288
   if(size>2147483647){reject(state.operation,jsNodeError(jsRangeErrorClass(),'ERR_FS_FILE_TOO_LARGE',`File size (${size}) is greater than 2 GiB`));return jsUndefined()}
   readChunk(state);return jsUndefined()
@@ -171,28 +174,40 @@ export function jsNodeFileApiCall(writing:boolean,args:JsValue[]):JsValue {
    liveOptions=nodeWriteOptions(rawOptions)
    const selected=jsGet(liveOptions,'flag');flagValue=jsTruthy(selected)?selected:jsString('w')
    flush=nodeWriteFlush(jsGet(liveOptions,'flush'))
-  }else options(rawOptions,false)
-  let bytes:number[]=[]
+  }else{
+   liveOptions=nodeReadOptions(rawOptions)
+   const selected=jsGet(liveOptions,'flag');if(jsTruthy(selected))flagValue=selected
+   nodeCheckAborted(jsGet(liveOptions,'signal'))
+  }
+  let bytes:number[]=[],view=jsUndefined()
   if(writing){
    const value=jsArg(args,1)
-   if(value.kind!=='string'){
-    if(value.kind==='object'||jsIsCallable(value))return jsFault('t2p: writeFile binary/iterable values are not admitted')
+   if(jsNodeIsByteView(value))view=value
+   else if(value.kind!=='string'){
+    if(value.kind==='object'||jsIsCallable(value))return jsFault('t2p: writeFile of an iterable is not translated yet')
     jsThrow(jsNodeError(jsTypeErrorClass(),'ERR_INVALID_ARG_TYPE',`The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received ${jsNodeReceived(value)}`))
    }else{nodeWriteEncoding(jsGet(liveOptions,'encoding'));bytes=utf8Encode(value.value)}
    nodeWriteSignal(jsGet(liveOptions,'signal'))
    nodeWriteSignal(jsGet(liveOptions,'signal'))
    modeValue=jsGet(liveOptions,'mode')
   }
-  const state:FileState={file:{low:0,high:0},path:'',writing,binary:!writing&&(rawOptions.kind==='undefined'||rawOptions.kind==='null'),bytes,offset:0,size:0,length:0,total:0,text:'',decoder:utf8Decoder(),operation:jsPromiseCapability()}
-  const selectedOptions=liveOptions
+  const state:FileState={file:{low:0,high:0},path:'',writing,binary:false,bytes,offset:0,size:0,length:0,total:0,text:'',decoder:utf8Decoder(),signal:jsUndefined(),operation:jsPromiseCapability()}
+  const selectedOptions=liveOptions,written=view
   awaitValue(openState(state,jsArg(args,0),flagValue,modeValue),(ignored:JsValue):JsValue=>{
    try {
     jsPromiseRequireHostProfile()
     if(writing){
      // The native continuation rereads both arguments after awaiting open.
      nodeWriteSignal(jsGet(selectedOptions,'signal'));jsGet(selectedOptions,'encoding')
+     if(written.kind!=='undefined')state.bytes=jsNodeChunkBytes(written)
      writeChunk(state)
-    }else readBody(state)
+    }else{
+    state.signal=jsGet(selectedOptions,'signal')
+    const encoding=jsGet(selectedOptions,'encoding')
+    let decoded=true
+    try{state.binary=readsBinary(encoding);nodeReadTarget(selectedOptions)}catch(error){decoded=false;reject(state.operation,error as JsValue)}
+    if(decoded)readBody(state)
+   }
     resolve(out,withClose(state,flush?withSync(state):state.operation.promise))
    }catch(error){
     // No close chain has been installed yet in the original wrapper. The

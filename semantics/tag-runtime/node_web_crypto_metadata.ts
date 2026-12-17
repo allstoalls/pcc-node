@@ -9,4 +9,4 @@ export const typedTagText="function get [Symbol.toStringTag]() { [native code] }
 export const typedLengthText="function get length() { [native code] }"
 export const typedByteLengthText="function get byteLength() { [native code] }"
 export const typedByteOffsetText="function get byteOffset() { [native code] }"
-export const deferredTypedMembers:string[]=["entries","keys","at","copyWithin","every","filter","find","findIndex","findLast","findLastIndex","forEach","includes","indexOf","join","lastIndexOf","map","reverse","reduce","reduceRight","some","sort","toReversed","toSorted","with","toLocaleString","toString"]
+export const deferredTypedMembers:string[]=["entries","keys","copyWithin","every","filter","find","findIndex","findLast","findLastIndex","forEach","join","map","reverse","reduce","reduceRight","some","sort","toReversed","toSorted","with","toLocaleString","toString"]

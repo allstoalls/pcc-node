@@ -16,9 +16,9 @@ declare function utf16StringIntrinsic(units:number[],low:number,high:number):str
 /** The encoder of node_buffer_boundary: bytes of text in a normalized encoding, and its name for a spelling. */
 export interface BufferCodec {readonly codec:(name:string)=>string;readonly encode:(text:string,name:string)=>number[]}
 
-const noView:JsByteView={store:{bytes:[],buffer:jsUndefined()},offset:0,length:0}
+const noView:JsByteView={store:{bytes:[],buffer:jsUndefined()},offset:0,length:0,format:0}
 function viewOf(value:JsValue):JsByteView {
- if(value.kind==='object'&&value.value.internal.kind==='byte_view')return value.value.internal.view
+ if(value.kind==='object'&&value.value.internal.kind==='byte_view'&&value.value.internal.view.format===0)return value.value.internal.view
  jsFault('t2p: a Buffer method needs its original byte view receiver');return noView
 }
 function typeError(name:string,expected:string,value:JsValue):void {
@@ -87,11 +87,12 @@ function subarray(self:JsValue,args:JsValue[]):JsValue {
 }
 /** new FastBuffer(view.buffer, view.byteOffset + start, length) */
 function shared(view:JsByteView,start:number,length:number):JsValue {
- return jsObjectValue(newObject(prototype,{kind:'byte_view',view:{store:view.store,offset:view.offset+start,length}}))
+ return jsObjectValue(newObject(prototype,{kind:'byte_view',view:{store:view.store,offset:view.offset+start,length,format:0}}))
 }
 let prototype:JsValue=jsUndefined()
 
-function indexOf(self:JsValue,args:JsValue[],ops:BufferCodec):number {
+/** bidirectionalIndexOf: indexOf and includes search forwards, lastIndexOf backwards. */
+function indexOf(self:JsValue,args:JsValue[],ops:BufferCodec,forward:boolean):number {
  const view=viewOf(self),needle=jsArg(args,0)
  let from=jsArg(args,1),encoding=jsArg(args,3)
  const end=jsArg(args,2)
@@ -99,7 +100,7 @@ function indexOf(self:JsValue,args:JsValue[],ops:BufferCodec):number {
  else if(end.kind!=='undefined'){jsFault('t2p: Buffer indexOf with an end offset is not translated yet');return -1}
  if(from.kind==='string'){encoding=from;from=jsUndefined()}
  let offset=jsToNumber(from)
- if(offset!==offset)offset=0
+ if(offset!==offset)offset=forward?0:view.length
  if(offset>2147483647)offset=2147483647
  if(offset<-2147483648)offset=-2147483648
  offset-=offset%1
@@ -113,12 +114,13 @@ function indexOf(self:JsValue,args:JsValue[],ops:BufferCodec):number {
   const other=viewOf(needle)
   for(let i=0;i<other.length;i++)wanted.push(other.store.bytes[other.offset+i])
  }else{typeError('value','one of type number or string or an instance of Buffer or Uint8Array',needle);return -1}
- // node_buffer.cc IndexOfOffset, searching forwards.
+ // node_buffer.cc IndexOfOffset.
  const length=view.length,size=wanted.length
- const start=offset<0?(offset+length>=0?offset+length:0):offset+size<=length?offset:size===0?length:-1
+ const start=offset<0?(offset+length>=0?offset+length:forward||size===0?0:-1):offset+size<=length?offset:size===0?length:forward?-1:length-1
  if(start<0||size===0)return start
  const bytes=view.store.bytes
- for(let at=start;at+size<=length;at++){
+ const step=forward?1:-1
+ for(let at=forward||start+size<=length?start:length-size;at>=0&&at+size<=length;at+=step){
   let same=0
   while(same<size&&bytes[view.offset+at+same]===wanted[same])same++
   if(same===size)return at
@@ -226,8 +228,9 @@ function integerShape(key:string,prefix:string):number[] {
 function call(key:string,self:JsValue,args:JsValue[],ops:BufferCodec):JsValue {
  if(key==='subarray')return subarray(self,args)
  if(key==='slice')return jsCallSubarray(self,args)
- if(key==='indexOf')return jsNumber(indexOf(self,args,ops))
- if(key==='includes')return jsBoolean(indexOf(self,args,ops)!==-1)
+ if(key==='indexOf')return jsNumber(indexOf(self,args,ops,true))
+ if(key==='lastIndexOf')return jsNumber(indexOf(self,args,ops,false))
+ if(key==='includes')return jsBoolean(indexOf(self,args,ops,true)!==-1)
  if(key==='equals')return jsBoolean(equals(self,jsArg(args,0)))
  if(key==='copy')return copy(self,args)
  if(key==='write')return write(self,args,ops)
@@ -246,7 +249,7 @@ function call(key:string,self:JsValue,args:JsValue[],ops:BufferCodec):JsValue {
 }
 /** slice is this.subarray(start, end), which a subclass can replace. */
 function jsCallSubarray(self:JsValue,args:JsValue[]):JsValue {return jsCall(jsGet(self,'subarray'),self,[jsArg(args,0),jsArg(args,1)])}
-const translated:string[]=['subarray','slice','indexOf','includes','equals','copy','write','fill','toJSON','writeUIntBE','writeUIntLE']
+const translated:string[]=['subarray','slice','indexOf','lastIndexOf','includes','equals','copy','write','fill','toJSON','writeUIntBE','writeUIntLE']
 function isTranslated(key:string):boolean {
  for(let i=0;i<translated.length;i++)if(translated[i]===key)return true
  return integerShape(key,'read').length===3||integerShape(key,'write').length===3

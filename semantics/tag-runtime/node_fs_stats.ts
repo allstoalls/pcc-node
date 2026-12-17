@@ -1,6 +1,7 @@
 'use t2 static'
 import {type JsValue,type JsObject,jsUndefined,jsBoolean,jsNumber,jsString,jsArg,jsGet,jsCall,jsIsCallable,jsStrictEqual,jsFault,jsThrow,jsErrorNew,jsTypeErrorClass,jsSourceCallable,defineData,defineAccessor,newObject,jsObjectValue,objectPrototype,jsHasProperty} from './core.ts'
-import {jsToString,jsToNumber,jsBigIntLiteral,jsBigIntBinary} from './core.ts'
+import {jsToString,jsToNumber,jsBigIntLiteral,jsBigIntBinary,jsConstruct} from './core.ts'
+import {jsDateGlobal} from './date.ts'
 import {nodeBigIntStatsPrototype,nodeBigIntStatsFields} from './node_file_handle_metadata.ts'
 import {jsBitAnd} from './bitwise.ts'
 import {type HostPathIdentityReply,hostFilesystemIdentity} from './host_filesystem.ts'
@@ -14,18 +15,28 @@ const realms:StatsRealm[]=[]
 function callable(m:StatsMethod,body:(self:JsValue,args:JsValue[])=>JsValue):JsValue {
  return jsSourceCallable(m.name,m.length,m.text,m.constructible,true,(callee:JsValue,newTarget:JsValue,self:JsValue,args:JsValue[]):JsValue=>body(self,args))
 }
+/** setOwnProperty(this, name, value). */
+function setOwn(self:JsValue,key:string,value:JsValue):JsValue {
+ if(self.kind!=='object')return jsFault('t2p: Stats.'+key+' needs an object receiver')
+ defineData(self.value,key,value,true,true,true)
+ return value
+}
 function install(proto:JsValue,definitions:StatsProperty[],big:boolean):void {
  if(proto.kind!=='object'){jsFault('t2p: Stats prototype storage unavailable');return}
  for(let i=0;i<definitions.length;i++){
   const d=definitions[i],key=d.key
   if(d.accessor){
-   const get=callable(d.getter,(self:JsValue,args:JsValue[]):JsValue=>jsFault('t2p: Stats.'+key+' requires its native timestamp protocol'))
-   const set=callable(d.setter,(self:JsValue,args:JsValue[]):JsValue=>jsFault('t2p: Stats.'+key+' requires its native timestamp setter protocol'))
+   const get=callable(d.getter,(self:JsValue,args:JsValue[]):JsValue=>{
+    // dateFromMs(this[name + 'Ms']): new Date(MathRound(Number(ms))).
+    const raw=jsGet(self,key+'Ms'),shifted=(raw.kind==='bigint'?jsToNumber(jsString(jsToString(raw))):jsToNumber(raw))+0.5
+    return setOwn(self,key,jsConstruct(jsDateGlobal(),[jsNumber(shifted-((shifted%1)+1)%1)]))
+   })
+   const set=callable(d.setter,(self:JsValue,args:JsValue[]):JsValue=>{setOwn(self,key,jsArg(args,0));return jsUndefined()})
    defineAccessor(proto.value,key,get,set,d.enumerable)
   }else{
    const fn=callable(d.method,(self:JsValue,args:JsValue[]):JsValue=>{
     if(key==='constructor')return jsFault('t2p: explicit Stats construction requires its complete field protocol')
-    if(key==='_checkModeProperty'&&big)return jsBoolean(jsStrictEqual(jsBigIntBinary('&',jsGet(self,'mode'),whole(statsModeMask)),whole(jsToNumber(jsArg(args,0)))))
+    if(key==='_checkModeProperty'&&big)return jsBoolean(jsStrictEqual(jsBigIntBinary('And',jsGet(self,'mode'),whole(statsModeMask)),whole(jsToNumber(jsArg(args,0)))))
     if(key==='_checkModeProperty')return jsBoolean(jsStrictEqual(jsBitAnd(jsGet(self,'mode'),jsNumber(statsModeMask)),jsArg(args,0)))
     for(let k=0;k<statsKinds.length;k++)if(statsKinds[k].name===key){
      const target=jsGet(self,'_checkModeProperty')
@@ -119,7 +130,7 @@ export function nodeBigIntStatsFromIdentity(reply:HostPathIdentityReply):JsValue
     if(at<7)value=whole(reply.stat[at])
     else{
      value=nanoseconds(reply.stat[at],reply.stat[at+1])
-     if(!nanosecond)value=jsBigIntBinary('/',value,million)
+     if(!nanosecond)value=jsBigIntBinary('Div',value,million)
     }
     missing=''
    }
@@ -129,7 +140,7 @@ export function nodeBigIntStatsFromIdentity(reply:HostPathIdentityReply):JsValue
  return jsObjectValue(object)
 }
 function wideWord(high:number,low:number):JsValue {
- return jsBigIntBinary('+',jsBigIntBinary('*',whole(high),jsBigIntLiteral('4294967296n')),whole(low))
+ return jsBigIntBinary('Add',jsBigIntBinary('Mul',whole(high),jsBigIntLiteral('4294967296n')),whole(low))
 }
 /** One native-style Stats instance from an identity observation (sync or queued). */
 export function nodeStatsFromIdentity(reply:HostPathIdentityReply,electron:boolean):JsValue {return stats(reply,electron)}

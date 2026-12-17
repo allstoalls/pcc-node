@@ -469,7 +469,7 @@ function removeHeader(self:JsValue,name:JsValue):JsValue {
 }
 /** getHeaders, getHeaderNames, getRawHeaderNames and _renderHeaders. */
 function listHeaders(self:JsValue,key:string):JsValue {
- const s=jsHttpOut(self),keys=s.headers.kind==='null'?[]:keysIn(s.headers,true),names:JsValue[]=[]
+ const s=jsHttpOut(self),names:JsValue[]=[],none:string[]=[],keys=s.headers.kind==='null'?none:keysIn(s.headers,true)
  const out=key==='getHeaders'?nullObject():jsObjectNew()
  for(let i=0;i<keys.length;i++){
   const entry=jsGet(s.headers,keys[i])

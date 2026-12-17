@@ -22,7 +22,7 @@ import {node24FilesystemConstants,node24FilesystemConstantsExtensible} from './n
 import {type NodeFilesystemConstant,nodeFilesystemConstants,nodeFilesystemConstantsExtensible} from './node_fs_constants_metadata.ts'
 import {jsNodeMkdtemp} from './node_staging.ts'
 import {nodeMkdtempPromisesText} from './node_fs_sync_metadata.ts'
-import {jsElectronNodeOpenBinding,jsElectronNodeLinkPromises,jsElectronNodeChmodPromises,jsElectronNodeTruncatePromises} from './node_file_handle.ts'
+import {jsElectronNodeOpenBinding,jsElectronNodeLinkPromises,jsElectronNodeChmodPromises,jsElectronNodeUnlinkPromises,jsElectronNodeTruncatePromises} from './node_file_handle.ts'
 import {jsElectronNodeReadlinkPromises,jsElectronNodeSymlinkPromises} from './node_fs_sync.ts'
 
 let constantsValue:JsValue=jsUndefined()
@@ -126,6 +126,7 @@ export function jsElectronNodeFilesystemBinding(name:string):JsValue {
   if(name==='open')return jsElectronNodeOpenBinding()
   if(name==='link')return jsElectronNodeLinkPromises()
   if(name==='chmod')return jsElectronNodeChmodPromises()
+  if(name==='unlink')return jsElectronNodeUnlinkPromises()
   if(name==='truncate')return jsElectronNodeTruncatePromises()
   // Electron leaves fs.promises.rename and rm as Node 24.21's async functions.
   if(name==='rename')return jsNodeRenameBinding()
