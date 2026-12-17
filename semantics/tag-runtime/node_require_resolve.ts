@@ -14,6 +14,7 @@ import {nodeAsarEntry} from './node_asar.ts'
 import {hostFilesystemPathTypeSync} from './host_filesystem.ts'
 import {jsElectronNodeFsSyncBinding} from './node_fs_sync.ts'
 import {jsJsonParse} from './json.ts'
+import {jsNativeAddon} from './native_addons.ts'
 import {nodeDeployedFile} from './node_module_location.ts'
 import {inspectPrimitive} from './console.ts'
 declare function utf16UnitsIntrinsic(value:string):number[]
@@ -59,14 +60,51 @@ function makeContext(parentURL:string):JsValue {
  }
  return jsConstruct(contextCtor,[jsString(parentURL),jsUndefined(),defaultConditions()])
 }
+function readManifest(file:string):JsValue {
+ return jsJsonParse(jsToString(jsCall(jsElectronNodeFsSyncBinding('readFileSync'),jsUndefined(),[jsString(file),jsString('utf8')])),jsUndefined())
+}
+/** LOAD_NODE_MODULES for name/subpath: the first ancestor node_modules that holds
+ * the package. Exports maps, main fields, self references and global folders
+ * keep their named boundary. */
+function packageFile(request:string,parent:string):string {
+ const u=utf16UnitsIntrinsic(request),scoped=u.length>0&&u[0]===64
+ let end=0,slashes=0
+ while(end<u.length){
+  if(u[end]===47){slashes++;if(slashes===(scoped?2:1))break}
+  end++
+ }
+ if(end>=u.length-1){jsFault('t2p: require.resolve of a package entry needs its deployed package resolution graph');return ''}
+ const name=utf16StringIntrinsic(u,0,end),subpath=utf16StringIntrinsic(u,end+1,u.length)
+ let directory=posixDirname(parent),scope=false
+ for(;;){
+  if(!scope&&hostFilesystemPathTypeSync(posixJoin([directory,'package.json'])).count===2){
+   scope=true
+   if(jsStrictEqual(jsGet(readManifest(posixJoin([directory,'package.json'])),'name'),jsString(name))){jsFault('t2p: require.resolve of its own package needs the deployed exports map');return ''}
+  }
+  const base=utf16UnitsIntrinsic(directory),tail=utf16UnitsIntrinsic('/node_modules')
+  let inside=base.length>=tail.length
+  for(let i=0;inside&&i<tail.length;i++)if(base[base.length-tail.length+i]!==tail[i])inside=false
+  if(!inside){
+   const root=posixJoin([directory,'node_modules',name]),manifest=posixJoin([root,'package.json'])
+   if(hostFilesystemPathTypeSync(manifest).count===2){
+    if(jsGet(readManifest(manifest),'exports').kind!=='undefined'){jsFault('t2p: require.resolve through a package exports map needs its deployed resolution graph');return ''}
+    return posixJoin([root,subpath])
+   }
+  }
+  const up=posixDirname(directory)
+  if(up===directory)break
+  directory=up
+ }
+ jsFault('t2p: require.resolve package search needs a deployed package: '+name);return ''
+}
 function filename(spec:JsValue,parent:string,options:JsValue):string {
  if(spec.kind!=='string'){jsFault('t2p: rewritten require.resolve specifier needs Node request validation');return ''}
  if(builtin(spec.value)!=='')return spec.value
  if(options.kind!=='undefined'&&options.kind!=='null'){jsFault('t2p: require.resolve options need the paths lookup protocol');return ''}
  let target=spec.value
  if(!posixIsAbsolute(target)){
-  if(!prefix(target,'./')&&!prefix(target,'../')){jsFault('t2p: require.resolve package search needs a deployed package resolution graph');return ''}
-  target=posixJoin([posixDirname(parent),target])
+  if(!prefix(target,'./')&&!prefix(target,'../'))target=packageFile(target,parent)
+  else target=posixJoin([posixDirname(parent),target])
  }
  const spelling=utf16UnitsIntrinsic(spec.value)
  let last=spelling.length
@@ -106,11 +144,23 @@ function resolveRequest(parent:string,parentURL:string,args:JsValue[]):JsValue {
 // Only successfully loaded requests enter either index.
 let manifests:JsValue=jsUndefined(),directories:JsValue=jsUndefined()
 function dictionary():JsValue {return jsObjectValue(newObject(jsNull(),{kind:'ordinary'}))}
+/** Module._extensions['.node']: process.dlopen of a recognized addon package. */
+function requireAddon(parent:string,id:JsValue):JsValue {
+ requireDefaultNodeHooks()
+ const file=filename(id,parent,jsUndefined()),directory=posixDirname(posixDirname(file)),manifest=posixJoin([directory,'package.json'])
+ if(hostFilesystemPathTypeSync(manifest).count!==2)return jsFault('t2p: a native addon needs its package manifest: '+file)
+ const name=jsGet(readManifest(manifest),'name')
+ const u=utf16UnitsIntrinsic(file)
+ const value=name.kind==='string'?jsNativeAddon(name.value,utf16StringIntrinsic(u,utf16UnitsIntrinsic(directory).length+1,u.length)):jsUndefined()
+ if(value.kind==='undefined')return jsFault('t2p: this native addon has no translated provider: '+file)
+ return value
+}
 function requireJson(parent:string,args:JsValue[]):JsValue {
  const id=jsArg(args,0)
  if(id.kind!=='string')return jsThrow(jsNodeError(jsTypeErrorClass(),'ERR_INVALID_ARG_TYPE','The "id" argument must be of type string. Received '+jsNodeReceived(id)))
  const spec=id.value
  if(spec==='')return jsThrow(jsNodeError(jsTypeErrorClass(),'ERR_INVALID_ARG_VALUE',"The argument 'id' must be a non-empty string. Received ''"))
+ if(posixExtname(spec)==='.node'&&posixIsAbsolute(spec))return requireAddon(parent,id)
  if(posixExtname(spec)!=='.json'||(!posixIsAbsolute(spec)&&!prefix(spec,'./')&&!prefix(spec,'../')))
   return jsFault('t2p: createRequire loading needs the translated module target map')
  requireDefaultNodeHooks()

@@ -6,7 +6,7 @@ import {jsPromiseCapability,jsPromiseThenIntrinsic,jsPromiseObserve} from './pro
 import {type HostPathIdentityReply,hostFilesystemIdentityStart,hostFilesystemIdentityComplete} from './host_filesystem.ts'
 import {nodeFilesystemPath,nodeFilesystemErrorFrom,nodeFilesystemStart,nodeFilesystemHasAsar} from './node_filesystem_common.ts'
 import {jsNodeFilesystemSubmitJob} from './node_filesystem_tasks.ts'
-import {nodeStatsFromIdentity} from './node_fs_stats.ts'
+import {nodeStatsFromIdentity,nodeBigIntStatsFromIdentity} from './node_fs_stats.ts'
 import {nodeRenameErrors} from './node_rename_metadata.ts'
 import {nodeStatText,electronNodeStatText,electronNodeStatCallbackText} from './node_stat_metadata.ts'
 // async function stat(path, options = { bigint: false }) {
@@ -141,8 +141,7 @@ function asarStat(e:JsValue,r0:JsValue,s0:JsValue):void {
   big=(first.kind==='boolean'&&first.value)||(second.kind==='boolean'&&second.value)
   throwIfNoEntry=!(entry.kind==='boolean'&&!entry.value)
  } else if(r.kind!=='undefined')throwIfNoEntry=true
- if(big){jsFault('t2p: BigIntStats source values are not admitted');return}
- const callback=s
+ const wide=big,callback=s
  nodeFilesystemStart()
  const request=hostFilesystemIdentityStart(validated,true)
  jsNodeFilesystemSubmitJob(request,():void=>{
@@ -150,7 +149,7 @@ function asarStat(e:JsValue,r0:JsValue,s0:JsValue):void {
   if(!reply.ready){jsFault('t2p: selected filesystem completion is not ready');return}
   if(reply.code==='ENOENT'&&!throwIfNoEntry){jsCall(callback,jsUndefined(),[jsNull(),jsUndefined()]);return}
   if(reply.code!==''){jsCall(callback,jsUndefined(),[nodeFilesystemErrorFrom(nodeRenameErrors,reply.code,validated,'stat',true)]);return}
-  jsCall(callback,jsUndefined(),[jsNull(),nodeStatsFromIdentity(reply,true)])
+  jsCall(callback,jsUndefined(),[jsNull(),wide?nodeBigIntStatsFromIdentity(reply):nodeStatsFromIdentity(reply,true)])
  })
 }
 // ASAR's fs.lstat replaces Node 24.21's callback lstat for archive paths:
@@ -180,15 +179,14 @@ function asarLstat(t:JsValue,e0:JsValue,r0:JsValue):void {
   const first=jsGet(e,'bigint'),second=jsGet(e,'bigint')
   big=(first.kind==='boolean'&&first.value)||(second.kind==='boolean'&&second.value)
  }
- if(big){jsFault('t2p: BigIntStats source values are not admitted');return}
- const callback=r
+ const wide=big,callback=r
  nodeFilesystemStart()
  const request=hostFilesystemIdentityStart(validated,false)
  jsNodeFilesystemSubmitJob(request,():void=>{
   const reply:HostPathIdentityReply=hostFilesystemIdentityComplete(request)
   if(!reply.ready){jsFault('t2p: selected filesystem completion is not ready');return}
   if(reply.code!==''){jsCall(callback,jsUndefined(),[nodeFilesystemErrorFrom(nodeRenameErrors,reply.code,validated,'lstat',true)]);return}
-  jsCall(callback,jsUndefined(),[jsNull(),nodeStatsFromIdentity(reply,true)])
+  jsCall(callback,jsUndefined(),[jsNull(),wide?nodeBigIntStatsFromIdentity(reply):nodeStatsFromIdentity(reply,true)])
  })
 }
 // util.promisify(original): ArrayPrototypePush(args, callback), then

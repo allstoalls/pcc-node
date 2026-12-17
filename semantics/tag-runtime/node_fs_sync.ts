@@ -23,7 +23,8 @@ import {nodeProfileReadlinkText,nodeProfileSymlinkText,nodeReadlinkPromisesText,
 import {nodeFsObservedMethods,electronFsObservedMethods} from './node_fs_observe_metadata.ts'
 import {nodeAppendFileSyncText} from './node_fs_append_metadata.ts'
 import {nodeFilesystemMode,inspected,outOfRange,integral,openWriteFlags,encodingName,validEncoding,nodeFilesystemFlags as appendFlags} from './node_fs_options.ts'
-import {jsNodeLstatBinding,jsElectronNodeStatsExport,nodeStatsFromIdentity} from './node_fs_stats.ts'
+import {nodeCreateReadStreamCallable} from './node_module_exports_metadata.ts'
+import {jsNodeLstatBinding,jsElectronNodeStatsExport,nodeStatsFromIdentity,nodeBigIntStatsFromIdentity} from './node_fs_stats.ts'
 import {jsElectronNodeStatCallbackBinding} from './node_stat.ts'
 import {electronNodeStatsExportText} from './node_stat_metadata.ts'
 import {jsElectronNodeFilesystemBinding,nodeFilesystemAccessMode} from './node_filesystem.ts'
@@ -50,6 +51,18 @@ function allocate(file:HostFilesystemRequest):number {
  }
  descriptors.push({fd,file})
  return fd
+}
+/** The number of a file opened by fs/promises, shared with the synchronous API. */
+export function nodeRegisterDescriptor(file:HostFilesystemRequest):number {return allocate(file)}
+export function nodeReleaseDescriptor(fd:number):void {
+ const kept:Descriptor[]=[]
+ for(let i=0;i<descriptors.length;i++)if(descriptors[i].fd!==fd)kept.push(descriptors[i])
+ descriptors=kept
+}
+/** The open file behind a descriptor number; empty when there is none. */
+export function nodeDescriptorFile(fd:number):HostFilesystemRequest[] {
+ for(let i=0;i<descriptors.length;i++)if(descriptors[i].fd===fd)return [descriptors[i].file]
+ return []
 }
 // binding.open(getValidatedPath(path), stringToFlags(flags), parseFileMode(mode, 'mode', 0o666))
 export function nodeOpenSyncCall(self:JsValue,args:JsValue[]):JsValue {
@@ -87,9 +100,7 @@ export function nodeCloseSyncCall(self:JsValue,args:JsValue[]):JsValue {
   return jsThrow(hostError('EBADF','close','',false))
  }
  const file=descriptors[index].file
- const kept:Descriptor[]=[]
- for(let i=0;i<descriptors.length;i++)if(i!==index)kept.push(descriptors[i])
- descriptors=kept
+ nodeReleaseDescriptor(fd)
  const reply=hostFilesystemCloseSync(file)
  if(reply.code!=='')return jsThrow(hostError(reply.code,'close','',false))
  return jsUndefined()
@@ -262,14 +273,13 @@ function profileStatSync(args:JsValue[]):JsValue {
  const path=nodeFilesystemPath(input),options=jsArg(args,1)
  const bigint=options.kind==='undefined'?jsBoolean(false):jsGet(options,'bigint')
  const throws=options.kind==='undefined'?jsBoolean(true):jsGet(options,'throwIfNoEntry')
- if(bigint.kind==='boolean'&&bigint.value)return jsFault('t2p: statSync needs its BigIntStats representation')
  start()
  const reply=hostFilesystemIdentity(path,true)
  if(reply.code!==''){
   if((reply.code==='ENOENT'||reply.code==='ENOTDIR')&&throws.kind==='boolean'&&!throws.value)return jsUndefined()
   return jsThrow(hostError(reply.code,'stat',path,true))
  }
- return nodeStatsFromIdentity(reply,true)
+ return bigint.kind==='boolean'&&bigint.value?nodeBigIntStatsFromIdentity(reply):nodeStatsFromIdentity(reply,true)
 }
 let profileReadlinkPromises:JsValue=jsUndefined()
 export function jsElectronNodeReadlinkPromises():JsValue {
@@ -320,6 +330,7 @@ function electronNodeAccessSync(args:JsValue[]):JsValue {
  if(reply.code!=='')return jsThrow(nodeFilesystemError(reply.code,path,'access',true))
  return jsUndefined()
 }
+let readStreamValue:JsValue=jsUndefined()
 export function jsElectronNodeFsSyncBinding(name:string):JsValue {
  if(name==='default')return electronNodeFsDefault()
  if(name==='readdirSync')return jsNodeReaddirSyncBinding()
@@ -344,6 +355,11 @@ export function jsElectronNodeFsSyncBinding(name:string):JsValue {
   return backendRmValue
  }
  if(name==='stat')return jsElectronNodeStatCallbackBinding()
+ if(name==='createReadStream'){
+  const m=nodeCreateReadStreamCallable
+  if(readStreamValue.kind==='undefined')readStreamValue=jsSourceCallable(m.name,m.length,m.text,m.constructible,true,(c:JsValue,t:JsValue,self:JsValue,args:JsValue[]):JsValue=>jsFault('t2p: node:fs createReadStream needs the native file stream'))
+  return readStreamValue
+ }
  if(name==='watch'||name==='watchFile'||name==='unwatchFile')return jsElectronNodeWatchBinding(name)
  if(name==='Stats')return jsElectronNodeStatsExport(electronNodeStatsExportText)
  // fs.constants is fs/promises.constants: one shared Node 24.21 object.

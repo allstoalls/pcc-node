@@ -1,11 +1,14 @@
 'use t2 static'
 // Original Node22 timers/promises.setTimeout over the shared timer lists.
+// Electron run as Node 24.21 also has scheduler.yield and scheduler.wait.
 // AbortSignal cancellation and the other exports keep named boundaries.
-import {type JsValue,jsUndefined,jsArg,jsCall,jsGet,jsThrow,jsFault,jsIsArray,jsIsCallable,jsObjectNew,jsSourceCallable,jsTruthy,jsTypeErrorClass} from './core.ts'
+import {type JsValue,jsUndefined,jsArg,jsCall,jsBoolean,jsGetKey,jsObjectValue,jsSymbolDescribed,newObject,objectPrototype,defineData,defineDataKey,jsDeferredProperty,jsGet,jsThrow,jsFault,jsIsArray,jsIsCallable,jsObjectNew,jsSourceCallable,jsTruthy,jsTypeErrorClass} from './core.ts'
 import {jsPromiseCapability,jsPromiseRejectIntrinsic} from './promise.ts'
 import {jsNodeError,jsNodeReceived} from './node_errors.ts'
 import {jsNodeTimerInsert} from './node_timers.ts'
 import {jsInstallNodeSession} from './node_session.ts'
+import {jsNodeImmediate} from './node_immediates.ts'
+import {nodeSchedulerYieldText,nodeSchedulerWaitText} from './node_file_handle_metadata.ts'
 import {nodeTimersSetTimeoutText} from './node_timers_metadata.ts'
 // validateNumber/validateObject/validateBoolean in their original order. The
 // options object is read as the original does: signal, ref, then ref again
@@ -54,6 +57,31 @@ export function jsNodeTimersPromisesBinding(name:string):JsValue {
  }
  return jsFault('t2p: timers/promises.'+name+' is not translated yet')
 }
+/** timers/promises setImmediate() without arguments. */
+function immediatePromise():JsValue {
+ const result=jsPromiseCapability()
+ jsInstallNodeSession()
+ jsNodeImmediate(():void=>{jsCall(result.resolve,jsUndefined(),[jsUndefined()])},true)
+ return result.promise
+}
+let schedulerValue:JsValue=jsUndefined()
+/** The only Scheduler: {[kScheduler]: true} over Scheduler.prototype. */
+function scheduler():JsValue {
+ if(schedulerValue.kind!=='undefined')return schedulerValue
+ const proto=newObject(jsObjectValue(objectPrototype),{kind:'ordinary'}),value=newObject(jsObjectValue(proto),{kind:'ordinary'})
+ const kScheduler=jsSymbolDescribed('kScheduler')
+ const member=(name:string,length:number,text:string):void=>defineData(proto,name,jsSourceCallable(name,length,text,false,true,
+  (callee:JsValue,newTarget:JsValue,self:JsValue,args:JsValue[]):JsValue=>{
+   if(!jsTruthy(jsGetKey(self,kScheduler)))return jsThrow(jsNodeError(jsTypeErrorClass(),'ERR_INVALID_THIS','Value of "this" must be of type Scheduler'))
+   return name==='yield'?immediatePromise():setTimeoutFrom([jsArg(args,0),jsUndefined(),jsArg(args,1)],true)
+  }),false,true,true)
+ jsDeferredProperty(jsObjectValue(proto),'constructor','timers/promises Scheduler',false,false)
+ member('yield',0,nodeSchedulerYieldText)
+ member('wait',2,nodeSchedulerWaitText)
+ defineDataKey(value,kScheduler,jsBoolean(true),true,true,true)
+ schedulerValue=jsObjectValue(value)
+ return schedulerValue
+}
 let electronSetTimeoutValue:JsValue=jsUndefined()
 /** Electron 44.7.0 run as Node: Node 24.21's timers/promises over the same timer lists. */
 export function jsElectronNodeTimersPromisesBinding(name:string):JsValue {
@@ -61,5 +89,6 @@ export function jsElectronNodeTimersPromisesBinding(name:string):JsValue {
   if(electronSetTimeoutValue.kind==='undefined')electronSetTimeoutValue=jsSourceCallable('setTimeout',2,nodeTimersSetTimeoutText,true,true,(callee:JsValue,newTarget:JsValue,self:JsValue,args:JsValue[]):JsValue=>electronSetTimeoutCall(self,args))
   return electronSetTimeoutValue
  }
+ if(name==='scheduler')return scheduler()
  return jsFault('t2p: Electron run-as-Node timers/promises.'+name+' is not translated yet')
 }

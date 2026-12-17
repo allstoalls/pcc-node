@@ -5,7 +5,6 @@ import {jsNodeStatBinding,jsElectronNodeStatBinding,jsElectronNodeLstatBinding} 
 import {jsElectronNodeReaddirBinding} from './node_readdir.ts'
 import {jsElectronNodeOpendirBinding} from './node_opendir.ts'
 import {jsElectronNodeRealpathBinding} from './node_realpath_promises.ts'
-import {jsElectronNodeWatchBinding} from './node_watch_boundary.ts'
 import {jsNodeRmBinding,jsElectronNodeRmBinding} from './node_rm.ts'
 import {jsNodeFileApiCall} from './node_fileapi.ts'
 import {nodeReadFileText,nodeWriteFileText,electronReadFileText} from './node_fileapi_metadata.ts'
@@ -23,6 +22,7 @@ import {node24FilesystemConstants,node24FilesystemConstantsExtensible} from './n
 import {type NodeFilesystemConstant,nodeFilesystemConstants,nodeFilesystemConstantsExtensible} from './node_fs_constants_metadata.ts'
 import {jsNodeMkdtemp} from './node_staging.ts'
 import {nodeMkdtempPromisesText} from './node_fs_sync_metadata.ts'
+import {jsElectronNodeOpenBinding,jsElectronNodeLinkPromises,jsElectronNodeChmodPromises,jsElectronNodeTruncatePromises} from './node_file_handle.ts'
 import {jsElectronNodeReadlinkPromises,jsElectronNodeSymlinkPromises} from './node_fs_sync.ts'
 
 let constantsValue:JsValue=jsUndefined()
@@ -123,7 +123,10 @@ export function jsElectronNodeFilesystemBinding(name:string):JsValue {
   if(name==='lstat')return jsElectronNodeLstatBinding()
   if(name==='opendir')return jsElectronNodeOpendirBinding()
   if(name==='realpath')return jsElectronNodeRealpathBinding()
-  if(name==='open')return jsElectronNodeWatchBinding(name)
+  if(name==='open')return jsElectronNodeOpenBinding()
+  if(name==='link')return jsElectronNodeLinkPromises()
+  if(name==='chmod')return jsElectronNodeChmodPromises()
+  if(name==='truncate')return jsElectronNodeTruncatePromises()
   // Electron leaves fs.promises.rename and rm as Node 24.21's async functions.
   if(name==='rename')return jsNodeRenameBinding()
   if(name==='rm')return jsElectronNodeRmBinding()

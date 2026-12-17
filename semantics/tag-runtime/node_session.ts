@@ -7,6 +7,7 @@ import { jsNodeTasksReferenced, jsNodeTasksPending, jsNodeTaskTurn, jsNodeTasksR
 import { jsNodeFilesystemPending, jsNodeFilesystemTurn, jsNodeFilesystemRetire } from './node_filesystem_tasks.ts'
 import { hostWakeEpoch, hostWakeWait, hostWakeWaitUntil } from './host_wake.ts'
 import { jsNodeTimersUpdate, jsNodeTimersRun, jsNodeTimersPending, jsNodeTimersReferenced, jsNodeTimersDeadline, jsNodeTimersRetire } from './node_timers.ts'
+import { jsNodeImmediatesReferenced, jsNodeImmediatesRun, jsNodeImmediatesRetire } from './node_immediates.ts'
 import { jsNodeChildrenUpdate } from './node_child_tasks.ts'
 import { jsNodeWatchesUpdate } from './node_watch_tasks.ts'
 
@@ -31,7 +32,7 @@ function run(microtasksFirst: boolean): boolean {
       // Observe before checking readiness, so a concurrent native publication
       // between the check and the blocking wait cannot be lost.
       const observed = hostWakeEpoch()
-      if (!jsNodeTasksReferenced() && !jsNodeFilesystemPending() && !jsNodeTimersReferenced()) return entered
+      if (!jsNodeTasksReferenced() && !jsNodeFilesystemPending() && !jsNodeTimersReferenced() && !jsNodeImmediatesReferenced()) return entered
       entered = true
       let progressed=false
       jsNodeChildrenUpdate()
@@ -39,6 +40,8 @@ function run(microtasksFirst: boolean): boolean {
       for (let i = 0; i < polls.length; i++) polls[i]()
       if (jsNodeTasksPending()) { jsNodeTaskTurn(); progressed=true }
       if (jsNodeFilesystemTurn()) progressed=true
+      // The check phase follows polling.
+      if (jsNodeImmediatesRun()) progressed=true
       // After polling, libuv refreshes its time and serves expired timers.
       jsNodeTimersUpdate()
       if (jsNodeTimersRun()) { jsNodeCheckpoint(false); progressed=true }
@@ -55,6 +58,7 @@ function release(): void {
   retired = true
   jsNodeFilesystemRetire()
   jsNodeTimersRetire()
+  jsNodeImmediatesRetire()
   jsNodeTasksRetire()
   jsNodeTicksRetire()
 }

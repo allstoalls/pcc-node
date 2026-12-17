@@ -1,4 +1,7 @@
 'use t2 static'
+import {nodeZlibCallables, nodeWorkerCallable} from './node_module_exports_metadata.ts'
+import {jsNodePerformance} from './node_performance.ts'
+import {jsNodeStreamEmitter} from './node_readable.ts'
 import {jsNodeStream, jsNodeReadable} from './node_readable.ts'
 import {jsNodeUtilIsPromise} from './node_util.ts'
 import {jsNodeAsyncResourceClass, jsNodeCurrentResourceFunction} from './node_async_resource.ts'
@@ -459,11 +462,34 @@ export function jsElectronNodeHttpsModule(): JsValue {
   return nodeHttpsValue
 }
 
-/** A named ES import of node:http, node:https or node:net reads the builtin's own export. */
+let nodeWorkerValue: JsValue = jsUndefined()
+/** worker_threads.Worker. Constructing one needs a second translated program. */
+function workerClass(): JsValue {
+  if (nodeWorkerValue.kind === 'undefined') {
+    const m = nodeWorkerCallable, emitter = jsNodeStreamEmitter()
+    const value = jsSourceCallable(m.name, m.length, m.text, true, true,
+      (callee: JsValue, newTarget: JsValue, self: JsValue, args: JsValue[]): JsValue =>
+        newTarget.kind === 'undefined' ? jsThrowTypeError("Class constructor Worker cannot be invoked without 'new'")
+          : jsFault('t2p: node:worker_threads Worker construction is not translated yet'))
+    const prototype = jsGet(value, 'prototype')
+    if (value.kind !== 'object' || prototype.kind !== 'object') return jsFault('t2p: missing node:worker_threads Worker storage')
+    value.value.proto = emitter.value
+    prototype.value.proto = emitter.prototype
+    prototype.value.propertyBoundary = 'node:worker_threads Worker.prototype'
+    nodeWorkerValue = value
+  }
+  return nodeWorkerValue
+}
+
+/** A named ES import of one of these builtins reads the builtin's own export. */
 export function jsElectronNodeNetworkBinding(module: string, name: string): JsValue {
   if (module === 'http') return jsGet(jsElectronNodeHttpModule(), name)
   if (module === 'https') return jsGet(jsElectronNodeHttpsModule(), name)
   if (module === 'net') return jsGet(jsElectronNodeNetModule(), name)
+  if (module === 'zlib') return jsGet(jsElectronNodeZlibModule(), name)
+  // perf_hooks.performance is the global Performance object itself.
+  if (module === 'perf_hooks' && name === 'performance') return jsNodePerformance()
+  if (module === 'worker_threads' && name === 'Worker') return workerClass()
   return jsFault('t2p: node:' + module + ' is not translated yet')
 }
 
@@ -675,7 +701,17 @@ export function jsElectronNodeZlibModule(): JsValue {
         (callee: JsValue, newTarget: JsValue, self: JsValue, args: JsValue[]): JsValue =>
           jsFault('t2p: node:zlib.' + key + ' needs the native compression stream provider')), true, false, true)
       else if (key === 'constants') defineData(value.value, key, constants, true, false, false)
-      else jsDeferredProperty(value, key, 'node:zlib.' + key, false, true)
+      else {
+        let bound = false
+        for (let k = 0; k < nodeZlibCallables.length; k++) if (nodeZlibCallables[k].key === key) {
+          const m = nodeZlibCallables[k]
+          defineData(value.value, key, jsSourceCallable(m.name, m.length, m.text, m.constructible, true,
+            (callee: JsValue, newTarget: JsValue, self: JsValue, args: JsValue[]): JsValue =>
+              jsFault('t2p: node:zlib.' + key + ' needs the native compression stream provider')), true, true, true)
+          bound = true
+        }
+        if (!bound) jsDeferredProperty(value, key, 'node:zlib.' + key, false, true)
+      }
     }
     nodeZlibValue = value
   }
@@ -744,7 +780,7 @@ export function jsElectronNodeUtilTypesModule(): JsValue {
       const input = jsArg(args, 0)
       if (input.kind !== 'object') return jsBoolean(false)
       const internal = input.value.internal
-      if (internal.kind === 'host_object' && internal.label === 'ArrayBuffer') return jsBoolean(true)
+      if (internal.kind === 'byte_buffer') return jsBoolean(true)
       return jsBoolean(false)
     }
     const isArrayBuffer = jsSourceCallable('', 0, 'function () { [native code] }', false, true, classify)

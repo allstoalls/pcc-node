@@ -5,9 +5,9 @@
 // and Hash (internal/crypto/hash) validates the algorithm, stores a native
 // handle under the module's private Symbol(kHandle), a `{[kFinalized]: false}`
 // state under Symbol(kState), then runs LazyTransform, which sets `_options`.
-// Electron's BoringSSL accepts exactly the sha256 names listed in SHA256_NAMES
-// for that digest; other algorithms, Buffer data/output, XOF lengths and streams
-// stop at named boundaries.
+// Electron's BoringSSL accepts exactly the names listed in SHA1_NAMES and
+// SHA256_NAMES for those digests; other algorithms, other typed arrays, XOF
+// lengths and streams stop at named boundaries.
 import {type JsValue,type JsObject,jsUndefined,jsNull,jsString,jsBoolean,jsArg,jsGet,jsGetKey,jsSetKey,jsThrow,jsFault,
  jsTruthy,jsTypeof,jsToString,jsConstruct,jsErrorClass,jsTypeErrorClass,jsSourceCallable,jsHostObject,jsObjectNew,
  defineData,defineDataKey,jsSymbolDescribed,jsStrictEqual,jsRangeErrorClass,jsNumber,jsObjectValue,newObject,
@@ -16,7 +16,7 @@ import {jsElectronNodeRandomUUID} from './electron_node_uuid.ts'
 import {hostEntropyBytes} from './host_entropy.ts'
 import {jsNodeError,jsNodeNativeError,jsNodeReceived,jsNodeRangeReceived} from './node_errors.ts'
 import {jsNodeIsByteView,jsNodeChunkBytes} from './node_web_crypto.ts'
-import {jsNodeFileBuffer} from './node_buffer_boundary.ts'
+import {jsNodeFileBuffer,jsNodeBufferText} from './node_buffer_boundary.ts'
 import {nodeRandomFillSyncCallable} from './node_http_metadata.ts'
 import {encodingName} from './node_fs_options.ts'
 import {utf8Encode} from './utf8.ts'
@@ -88,7 +88,8 @@ function randomIntCall(self: JsValue, args: JsValue[]): JsValue {
   }
 }
 
-// FIPS 180-4 SHA-256 over exact 32-bit words; sums stay below 2^53 before reduction.
+// FIPS 180-4 SHA-1 and SHA-256 over exact 32-bit words; sums stay below 2^53 before
+// reduction. The number of chaining words, five or eight, tells the digests apart.
 const ROUND:number[]=[1116352408,1899447441,3049323471,3921009573,961987163,1508970993,2453635748,2870763221,3624381080,310598401,607225278,1426881987,1925078388,2162078206,2614888103,3248222580,3835390401,4022224774,264347078,604807628,770255983,1249150122,1555081692,1996064986,2554220882,2821834349,2952996808,3210313671,3336571891,3584528711,113926993,338241895,666307205,773529912,1294757372,1396182291,1695183700,1986661051,2177026350,2456956037,2730485921,2820302411,3259730800,3345764771,3516065817,3600352804,4094571909,275423344,430227734,506948616,659060556,883997877,958139571,1322822218,1537002063,1747873779,1955562222,2024104815,2227730452,2361852424,2428436474,2756734187,3204031479,3329325298]
 const WORD=4294967296
 const HEX:string[]=['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f']
@@ -96,6 +97,7 @@ interface Sha256 {h:number[];block:number[];length:number;done:boolean;digest:nu
 function sha256New():Sha256 {
  return {h:[1779033703,3144134277,1013904242,2773480762,1359893119,2600822924,528734635,1541459225],block:[],length:0,done:false,digest:[]}
 }
+function sha1New():Sha256 {return {h:[1732584193,4023233417,2562383102,271733878,3285377520],block:[],length:0,done:false,digest:[]}}
 function sha256Copy(state:Sha256):Sha256 {
  const h:number[]=[],block:number[]=[]
  for(let i=0;i<state.h.length;i++)h.push(state.h[i])
@@ -103,7 +105,25 @@ function sha256Copy(state:Sha256):Sha256 {
  return {h,block,length:state.length,done:false,digest:[]}
 }
 function rotate(x:number,n:number):number {return wordOrIntrinsic(wordUnsignedRightIntrinsic(x,n),wordLeftIntrinsic(x,32-n))}
+function compressSha1(state:Sha256):void {
+ const b=state.block,w:number[]=[],h=state.h
+ for(let i=0;i<16;i++)w.push(((b[4*i]*256+b[4*i+1])*256+b[4*i+2])*256+b[4*i+3])
+ for(let i=16;i<80;i++)w.push(rotate(wordXorIntrinsic(wordXorIntrinsic(w[i-3],w[i-8]),wordXorIntrinsic(w[i-14],w[i-16])),31))
+ let a=h[0],c1=h[1],c2=h[2],d=h[3],e=h[4]
+ for(let i=0;i<80;i++){
+  const parity=wordXorIntrinsic(wordXorIntrinsic(c1,c2),d)
+  const mixed=i<20?wordXorIntrinsic(wordAndIntrinsic(c1,c2),wordAndIntrinsic(wordNotIntrinsic(c1),d))
+   :i<40||i>=60?parity
+   :wordXorIntrinsic(wordXorIntrinsic(wordAndIntrinsic(c1,c2),wordAndIntrinsic(c1,d)),wordAndIntrinsic(c2,d))
+  const round=i<20?1518500249:i<40?1859775393:i<60?2400959708:3395469782
+  const next=(rotate(a,27)+mixed+e+round+w[i])%WORD
+  e=d;d=c2;c2=rotate(c1,2);c1=a;a=next
+ }
+ h[0]=(h[0]+a)%WORD;h[1]=(h[1]+c1)%WORD;h[2]=(h[2]+c2)%WORD;h[3]=(h[3]+d)%WORD;h[4]=(h[4]+e)%WORD
+ state.block=[]
+}
 function compress(state:Sha256):void {
+ if(state.h.length===5){compressSha1(state);return}
  const b=state.block,w:number[]=[]
  for(let i=0;i<16;i++)w.push(((b[4*i]*256+b[4*i+1])*256+b[4*i+2])*256+b[4*i+3])
  for(let i=16;i<64;i++){
@@ -145,7 +165,7 @@ function sha256Finish(state:Sha256):number[] {
  for(let i=0;i<8;i++)state.block.push(tail[i])
  compress(state)
  const out:number[]=[]
- for(let i=0;i<8;i++){
+ for(let i=0;i<state.h.length;i++){
   const v=state.h[i]
   out.push(wordUnsignedRightIntrinsic(v,24));out.push(wordAndIntrinsic(wordUnsignedRightIntrinsic(v,16),255))
   out.push(wordAndIntrinsic(wordUnsignedRightIntrinsic(v,8),255));out.push(wordAndIntrinsic(v,255))
@@ -204,6 +224,12 @@ function isSha256(name:string):boolean {
  for(let i=0;i<SHA256_NAMES.length;i++)if(SHA256_NAMES[i]===name)return true
  return false
 }
+/** The names it resolves to SHA-1. */
+const SHA1_NAMES:string[]=['sha1','SHA1','RSA-SHA1','sha1WithRSAEncryption','DSA-SHA1','ecdsa-with-SHA1']
+function isSha1(name:string):boolean {
+ for(let i=0;i<SHA1_NAMES.length;i++)if(SHA1_NAMES[i]===name)return true
+ return false
+}
 interface CryptoRealm {hash:JsValue;prototype:JsValue;createHash:JsValue;randomBytes:JsValue;randomInt:JsValue;randomUUID:JsValue;kHandle:JsValue;kState:JsValue;kFinalized:JsValue}
 const realms:CryptoRealm[]=[]
 // Native _Hash handles: the only objects `algorithm instanceof _Hash` accepts.
@@ -243,8 +269,9 @@ function hashCall(r:CryptoRealm,newTarget:JsValue,self:JsValue,args:JsValue[]):J
   if(source.done)return jsFault('t2p: copying a digested native Hash handle is not translated yet')
   state=sha256Copy(source)
  }else if(algorithm.kind==='string'){
-  if(!isSha256(algorithm.value))return jsFault('t2p: node:crypto digest algorithm "'+algorithm.value+'" is not translated yet')
-  state=sha256New()
+  if(isSha1(algorithm.value))state=sha1New()
+  else if(isSha256(algorithm.value))state=sha256New()
+  else return jsFault('t2p: node:crypto digest algorithm "'+algorithm.value+'" is not translated yet')
  }
  // The fresh receiver's chain is Hash.prototype, then LazyTransform/stream
  // prototypes, which define no kHandle, kState or _options setter.
@@ -264,14 +291,14 @@ function hashCall(r:CryptoRealm,newTarget:JsValue,self:JsValue,args:JsValue[]):J
 function updateCall(r:CryptoRealm,self:JsValue,args:JsValue[]):JsValue {
  const state=jsGetKey(self,r.kState)
  if(jsTruthy(jsGetKey(state,r.kFinalized)))return finalized()
- const data=jsArg(args,0),encoding=jsArg(args,1)
- if(data.kind!=='string')return jsThrow(jsNodeError(jsTypeErrorClass(),'ERR_INVALID_ARG_TYPE','The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received '+jsNodeReceived(data)))
+ const data=jsArg(args,0),encoding=jsArg(args,1),view=jsNodeIsByteView(data)
+ if(data.kind!=='string'&&!view)return jsThrow(jsNodeError(jsTypeErrorClass(),'ERR_INVALID_ARG_TYPE','The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received '+jsNodeReceived(data)))
  // validateEncoding only rejects odd-length hex; native ParseEncoding then reads UTF-8.
- if(encoding.kind==='string'){const name=encodingName(encoding.value);if(name!=='utf8'&&name!=='utf-8')return jsFault('t2p: node:crypto Hash.update encoding '+encoding.value+' needs its original codec')}
- else if(encoding.kind!=='undefined'&&encoding.kind!=='null')return jsFault('t2p: node:crypto Hash.update encoding of another type needs its original normalization')
+ if(!view&&encoding.kind==='string'){const name=encodingName(encoding.value);if(name!=='utf8'&&name!=='utf-8')return jsFault('t2p: node:crypto Hash.update encoding '+encoding.value+' needs its original codec')}
+ else if(!view&&encoding.kind!=='undefined'&&encoding.kind!=='null')return jsFault('t2p: node:crypto Hash.update encoding of another type needs its original normalization')
  const handle=handleState(r,self,'update')
  if(handle.done)return jsFault('t2p: updating a digested native Hash handle is not translated yet')
- sha256Update(handle,utf8Encode(data.value))
+ sha256Update(handle,data.kind==='string'?utf8Encode(data.value):jsNodeChunkBytes(data))
  return self
 }
 function digestCall(r:CryptoRealm,self:JsValue,args:JsValue[]):JsValue {
@@ -281,10 +308,10 @@ function digestCall(r:CryptoRealm,self:JsValue,args:JsValue[]):JsValue {
  const raw=jsArg(args,0)
  const encoding=jsTruthy(raw)?jsString(jsToString(raw)):raw
  const handle=handleState(r,self,'digest')
- if(!(encoding.kind==='string'&&encodingName(encoding.value)==='hex'))return jsFault('t2p: node:crypto Hash.digest output other than hex needs the original Buffer and encoding protocol')
- const text=hexText(sha256Finish(handle))
+ const bytes=sha256Finish(handle)
  jsSetKey(state,r.kFinalized,jsBoolean(true))
- return jsString(text)
+ // An unknown or falsy encoding returns a Buffer.
+ return jsNodeBufferText(bytes,encoding.kind==='string'?encoding.value:'')
 }
 function copyCall(r:CryptoRealm,self:JsValue,args:JsValue[]):JsValue {
  const state=jsGetKey(self,r.kState)

@@ -5,14 +5,14 @@ import {type JsValue,jsUndefined,jsString,jsNumber,jsBoolean,jsArg,jsGet,jsGetKe
  jsIsArray,jsSourceCallable,jsTypeErrorClass,jsRangeErrorClass,jsErrorClass,jsWellKnownSymbol,jsToString,jsHasOwnPropertyKey,jsInstanceOf,ordinaryInstanceOf,
  arrayIndex,ownKeys,jsRelational,jsArrayGlobal,jsBigIntGlobal,jsBooleanGlobal,jsFunctionGlobal,jsNumberGlobal,jsObjectGlobal,jsStringGlobal,jsSymbolGlobal,
  jsMapClass,jsSetClass,jsWeakMapClass,jsWeakSetClass,jsPrimordialPropertyIsEnumerable,jsPrimordialOwnPropertyKeys,jsPrimordialGetOwnPropertyDescriptor,
- jsPrimordialGetPrototypeOf,jsPrimordialObjectToString} from './core.ts'
+ jsPrimordialGetPrototypeOf,jsPrimordialObjectToString,jsRegisteredSymbol,jsFunctionWithArity,jsCall,defineData,defineDataKey,objectDefineProperty} from './core.ts'
 import {jsDateGlobal} from './date.ts'
 import {jsRegExpGlobal} from './regexp.ts'
-import {jsPromiseGlobal} from './promise.ts'
+import {jsPromiseGlobal,jsPromiseCapability} from './promise.ts'
 import {jsNodeUint8Array,jsNodeIsByteView} from './node_web_crypto.ts'
 import {jsElectronNodeBuffer} from './node_buffer_boundary.ts'
 import {jsNodeError,jsNodeReceived,jsNodeRangeReceived} from './node_errors.ts'
-import {nodeUtilIsDeepStrictEqualText,nodeUtilGetSystemErrorNameText,nodeUtilGetSystemErrorMessageText,nodeUvErrors} from './node24_export_metadata.ts'
+import {nodeUtilIsDeepStrictEqualText,nodeUtilGetSystemErrorNameText,nodeUtilGetSystemErrorMessageText,nodeUtilPromisifyText,nodeUtilPromisifiedText,nodeUvErrors} from './node24_export_metadata.ts'
 
 const kStrict=2,kStrictWithoutPrototypes=3
 const kNoIterator=0,kIsArray=1
@@ -53,7 +53,7 @@ function kind(value:JsValue):string {
 function isAnyArrayBuffer(value:JsValue):boolean {
  if(value.kind!=='object')return false
  const internal=value.value.internal
- return internal.kind==='host_object'&&(internal.label==='ArrayBuffer'||internal.label==='SharedArrayBuffer')
+ return internal.kind==='byte_buffer'
 }
 function isNativeError(value:JsValue):boolean {return kind(value)==='error'}
 // internal/util isError: isNativeError(e) || FunctionPrototypeSymbolHasInstance(Error, e).
@@ -265,7 +265,54 @@ export function jsElectronNodeUtilTypesBinding(name:string):JsValue {
 }
 
 let deepStrictValue:JsValue=jsUndefined(),errorNameValue:JsValue=jsUndefined(),errorMessageValue:JsValue=jsUndefined()
+let promisifyValue:JsValue=jsUndefined()
+function validateFunction(value:JsValue,name:string):void {
+ if(jsTypeof(value)!=='function')jsThrow(jsNodeError(jsTypeErrorClass(),'ERR_INVALID_ARG_TYPE',`The "${name}" argument must be of type function. Received `+jsNodeReceived(value)))
+}
+/** promisify(original). The multiple-value names of fs.read and others are private to
+ * Node and belong to functions this runtime does not provide. */
+function promisify(original:JsValue):JsValue {
+ const custom=jsRegisteredSymbol('nodejs.util.promisify.custom')
+ validateFunction(original,'original')
+ if(jsTruthy(jsGetKey(original,custom))){
+  const fn=jsGetKey(original,custom)
+  validateFunction(fn,'util.promisify.custom')
+  if(fn.kind==='object')defineDataKey(fn.value,custom,fn,false,false,true)
+  return fn
+ }
+ const fn=jsSourceCallable('fn',0,nodeUtilPromisifiedText,true,true,(callee:JsValue,newTarget:JsValue,self:JsValue,args:JsValue[]):JsValue=>{
+  const result=jsPromiseCapability()
+  try{
+   const all:JsValue[]=[]
+   for(let i=0;i<args.length;i++)all.push(args[i])
+   all.push(jsFunctionWithArity('',1,(receiver:JsValue,values:JsValue[]):JsValue=>{
+    const error=jsArg(values,0)
+    if(jsTruthy(error))return jsCall(result.reject,jsUndefined(),[error])
+    jsCall(result.resolve,jsUndefined(),[jsArg(values,1)])
+    return jsUndefined()
+   }))
+   if(kind(jsCall(original,self,all))==='promise')return jsFault('t2p: promisify of a function returning a Promise needs process.emitWarning')
+  }catch(error){jsCall(result.reject,jsUndefined(),[error as JsValue])}
+  return result.promise
+ })
+ if(fn.kind!=='object')return jsFault('t2p: promisified function storage unavailable')
+ const parent=jsPrimordialGetPrototypeOf(original)
+ if(parent.kind!=='object')return jsFault('t2p: promisify of a function without a prototype is not translated yet')
+ fn.value.proto=parent
+ defineDataKey(fn.value,custom,fn,false,false,true)
+ const keys=jsPrimordialOwnPropertyKeys(original)
+ for(let i=0;i<keys.length;i++)objectDefineProperty(jsUndefined(),[fn,keys[i],jsPrimordialGetOwnPropertyDescriptor(original,keys[i])])
+ return fn
+}
+function promisifyBinding():JsValue {
+ if(promisifyValue.kind==='undefined'){
+  promisifyValue=jsSourceCallable('promisify',1,nodeUtilPromisifyText,true,true,(callee:JsValue,newTarget:JsValue,self:JsValue,args:JsValue[]):JsValue=>promisify(jsArg(args,0)))
+  if(promisifyValue.kind==='object')defineData(promisifyValue.value,'custom',jsRegisteredSymbol('nodejs.util.promisify.custom'),true,true,true)
+ }
+ return promisifyValue
+}
 export function jsElectronNodeUtilBinding(name:string):JsValue {
+ if(name==='promisify')return promisifyBinding()
  if(name==='isDeepStrictEqual'){
   if(deepStrictValue.kind==='undefined')deepStrictValue=jsSourceCallable('isDeepStrictEqual',3,nodeUtilIsDeepStrictEqualText,false,true,
    (callee:JsValue,newTarget:JsValue,self:JsValue,args:JsValue[]):JsValue=>isDeepStrictEqual(args))

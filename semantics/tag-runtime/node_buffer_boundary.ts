@@ -1,13 +1,14 @@
 'use t2 static'
 // The CJS module, the named ESM export and the Node global share the original
 // Buffer constructor. File buffers reuse the fixed-length unsigned-byte view.
-import {type JsValue,type JsCall,jsUndefined,jsObjectNew,jsSet,jsFault,jsSourceCallable,jsArg,jsNumber,
+import {type JsValue,type JsCall,type JsByteStore,jsConstruct,jsGetKey,jsUndefined,jsObjectNew,jsSet,jsFault,jsSourceCallable,jsArg,jsNumber,
  jsWellKnownSymbol,jsTruthy,jsToNumber,jsToString,jsBoolean,jsString,jsGet,jsInstanceOf,defineData,jsToPrimitive,jsThrow,jsTypeErrorClass,jsSymbolDescribed,defineDataKey,jsDeferredProperty,
  jsRangeErrorClass,jsThrowTypeError,jsSourceHostFunction,defineAccessorKey,jsIsArray,jsArrayLength,jsGetIndex,jsToInt32} from './core.ts'
 import {jsNodeError,jsNodeReceived,jsNodeRangeReceived,jsNodeValidateInteger} from './node_errors.ts'
 import {encodingName} from './node_fs_options.ts'
 import {utf8Encode,utf8Decode,utf8Decoder} from './utf8.ts'
-import {jsNodeUint8Array,jsNodeOwnedByteChunk,jsNodeChunkBytes,jsNodeIsByteView} from './node_web_crypto.ts'
+import {installBufferPrototype,bufferFill} from './node_buffer_prototype.ts'
+import {jsNodeConstructByteView,jsNodeUint8Array,jsNodeOwnedByteChunk,jsNodeChunkBytes,jsNodeIsByteView} from './node_web_crypto.ts'
 import {bufferConstructorText,bufferToStringText,bufferSpeciesText,bufferFastText,bufferMembers,bufferModuleKeys,bufferIsUtf8Text} from './node_buffer_metadata.ts'
 import {nodeBufferMaxLength,nodeBufferMaxStringLength} from './node24_export_metadata.ts'
 declare function utf16UnitsIntrinsic(text:string):number[]
@@ -156,6 +157,16 @@ function decode(bytes:number[],name:string):string {
 }
 
 // --- Buffer.from, concat and alloc ---
+function fromArrayBuffer(buffer:JsValue,store:JsByteStore,args:JsValue[]):JsValue {
+ let offset=jsArg(args,1).kind==='undefined'?0:jsToNumber(jsArg(args,1))
+ if(offset!==offset)offset=0
+ const most=store.bytes.length-offset
+ if(most<0)return jsThrow(jsNodeError(jsRangeErrorClass(),'ERR_BUFFER_OUT_OF_BOUNDS','"offset" is outside of buffer bounds'))
+ let length=jsArg(args,2).kind==='undefined'?most:jsToNumber(jsArg(args,2))
+ if(!(length>0))length=0
+ if(length>most)return jsThrow(jsNodeError(jsRangeErrorClass(),'ERR_BUFFER_OUT_OF_BOUNDS','"length" is outside of buffer bounds'))
+ return jsConstruct(jsGetKey(jsElectronNodeBuffer(),jsWellKnownSymbol('species')),[buffer,jsNumber(offset),jsNumber(length)])
+}
 function from(args:JsValue[]):JsValue {
  const value=jsArg(args,0),format=jsArg(args,1)
  if(value.kind==='string'){
@@ -171,6 +182,7 @@ function from(args:JsValue[]):JsValue {
   }
   return jsNodeFileBuffer(bytes)
  }
+ if(value.kind==='object'&&value.value.internal.kind==='byte_buffer')return fromArrayBuffer(value,value.value.internal.store,args)
  if(value.kind==='object')return jsFault('t2p: node:buffer Buffer.from of this object needs its source binary protocol')
  return jsThrow(jsNodeError(jsTypeErrorClass(),'ERR_INVALID_ARG_TYPE','The first argument must be of type string or an instance of '+
   'Buffer, ArrayBuffer, or Array or an Array-like Object. Received '+jsNodeReceived(value)))
@@ -199,19 +211,25 @@ function allocate(name:string,args:JsValue[]):JsValue {
  if(size.kind!=='number')return jsThrow(jsNodeError(jsTypeErrorClass(),'ERR_INVALID_ARG_TYPE','The "size" argument must be of type number. Received '+jsNodeReceived(size)))
  if(!(size.value>=0&&size.value<=nodeBufferMaxLength))return jsThrow(jsNodeError(jsRangeErrorClass(),'ERR_OUT_OF_RANGE',
   'The value of "size" is out of range. It must be >= 0 && <= '+jsToString(jsNumber(nodeBufferMaxLength))+'. Received '+jsNodeRangeReceived(size.value)))
- if(name==='alloc'&&fill.kind!=='undefined'&&!(fill.kind==='number'&&fill.value===0)&&size.value>0)return jsFault('t2p: node:buffer Buffer.alloc with a fill value is not translated yet')
- if(size.value>1048576)return jsFault('t2p: unsigned-byte allocation exceeds the admitted view extent')
+ if(size.value>16777216)return jsFault('t2p: unsigned-byte allocation exceeds the admitted view extent')
  for(let i=1;i<=size.value;i++)bytes.push(0)
- return jsNodeFileBuffer(bytes)
+ const buffer=jsNodeFileBuffer(bytes)
+ return name==='alloc'&&fill.kind!=='undefined'&&!(fill.kind==='number'&&fill.value===0)&&size.value>0
+  ?bufferFill(buffer,[fill,jsNumber(0),jsNumber(bytes.length),jsArg(args,2)],{codec,encode}):buffer
 }
 /** FastBuffer, the Uint8Array subclass whose prototype is Buffer.prototype. */
 function fastBuffer():JsValue {
  const fast=jsSourceHostFunction('FastBuffer',0,(self:JsValue,args:JsValue[]):JsValue=>jsThrowTypeError("Class constructor FastBuffer cannot be invoked without 'new'"),
-  (self:JsValue,args:JsValue[]):JsValue=>jsFault('t2p: new FastBuffer needs its original storage shared with views'),bufferFastText)
+  jsNodeConstructByteView,bufferFastText)
  if(fast.kind!=='object')return jsFault('t2p: missing FastBuffer storage')
  fast.value.proto=jsNodeUint8Array()
  defineData(fast.value,'prototype',jsGet(constructor,'prototype'),false,false,false)
  return fast
+}
+/** Native bytes as text in the named encoding, or as a Buffer for any other name. */
+export function jsNodeBufferText(bytes:number[],encoding:string):JsValue {
+ const selected=selectedCodec(encoding)
+ return selected===''||encoding===''?jsNodeFileBuffer(bytes):jsString(decode(bytes,selected))
 }
 export function jsNodeFileBuffer(bytes:number[]):JsValue {
  const value=jsNodeOwnedByteChunk(bytes)
@@ -253,6 +271,7 @@ export function jsElectronNodeBuffer():JsValue {
   if(constructor.kind!=='object'||proto.kind!=='object')return jsFault('t2p: missing node:buffer Buffer storage')
   constructor.value.proto=uint8
   proto.value.proto=jsGet(uint8,'prototype')
+  installBufferPrototype(proto,{codec,encode})
   defineData(proto.value,'toString',jsSourceCallable('toString',3,bufferToStringText,true,true,fileText),true,true,true)
   const members=bufferMembers()
   for(let i=0;i<members.length;i++){
